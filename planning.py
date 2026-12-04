@@ -222,15 +222,25 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.get('/planning')
     @protected
     def dashboard():
-        card, scoped = scorecard(request.args)
         uid = str(g.user['_id'])
-        mine = [decorate(r) for r in scoped if r.get('owner_id') == uid]
-        upcoming = (today() + timedelta(days=30)).isoformat()
-        groups = [('My milestones', [r for r in mine if r['kind'] == 'milestone' and r['status'] != 'Complete']),
-                  ('My overdue actions', [r for r in mine if r['kind'] == 'action' and r['rag'] == 'Red']),
-                  ('My upcoming actions · 30 days', [r for r in mine if r['kind'] == 'action' and r['status'] != 'Closed' and today().isoformat() <= r['due_date'] <= upcoming]),
-                  ('My open risks', [r for r in mine if r['kind'] == 'risk' and r['status'] != 'Closed'])]
-        return render('dashboard', title='My workspace', card=card, groups=groups)
+        personal = list(records.find({'archived': False, '$or': [
+            {key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]}))
+        plans = [decorate(r) for r in personal if r['kind'] == 'plan']
+        risks = [decorate(r) for r in personal if r['kind'] == 'risk' and r['status'] != 'Closed']
+        actions = [decorate(r) for r in personal if r['kind'] == 'action' and r['status'] != 'Closed']
+        current = today().isoformat()
+        ends = {p['_id']: p['end'] for p in periods.find({}, {'end': 1})}
+        for plan in plans:
+            outstanding = list(records.find({'kind': 'milestone', 'plan_id': plan['_id'], 'archived': False, 'status': {'$ne': 'Complete'}}))
+            plan['outstanding'] = len(outstanding)
+            plan['overdue'] = sum(ends.get(m['period_id'], '9999') < current for m in outstanding)
+        plans.sort(key=lambda r: (-r['overdue'], -r['outstanding'], r['title'].casefold()))
+        risks.sort(key=lambda r: (-r['residual_score'], r['title'].casefold()))
+        actions.sort(key=lambda r: (r['due_date'], r['title'].casefold()))
+        groups = [('My plans', 'plan', plans), ('My risks', 'risk', risks), ('My actions', 'action', actions)]
+        return render('dashboard', title='My workspace', groups=groups,
+            overdue_actions=sum(r['due_date'] < current for r in actions),
+            overdue_milestones=sum(r['overdue'] for r in plans), today_date=current)
 
     @bp.get('/planning/<kind>')
     @protected
@@ -243,6 +253,8 @@ def register_planning(app, db, hierarchy, protected, page):
         query['kind'] = kind
         if request.args.get('archived') == '1':
             query['archived'] = True
+        if request.args.get('outstanding') and kind in ('risk', 'action'):
+            query['status'] = {'$ne': 'Closed'}
         term = request.args.get('q', '').strip()[:120]
         if term:
             query['title'] = {'$regex': re.escape(term), '$options': 'i'}

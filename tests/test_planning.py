@@ -143,7 +143,7 @@ def test_period_rollover_snapshot_and_csv_safety(env):
     create(c,db,'milestone',plan_id=p['_id'],period_id='2026-P13',status='Started - Major Issue')
     create(c,db,'milestone',plan_id=p['_id'],period_id='2027-P01',status='Complete')
     response=get(c,'/planning?period_id=2027-P01')
-    assert b'2 milestones' in response.data and b'Plans' in response.data
+    assert b'My plans' in response.data and b'scope-filters' not in response.data
     csv=get(c,'/planning/plan/export').data.decode('utf-8-sig')
     assert "'=formula" in csv
     response=post(c,'/planning/reports',{**MEMBERSHIP,'period_id':'2027-P01','summary':'Rollover'})

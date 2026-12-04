@@ -67,3 +67,21 @@ def test_operator_seeding_preserves_edits_and_add_new(env):
     assert post(c,'/settings',{'action':'create','kind':'organisation','name':'Example operator'}).status_code==303
     assert db.org_units.find_one({'name':'Example operator'})
     assert b'Add new organisation' in get(c,'/settings').data
+
+
+def test_overview_is_personal_and_prioritises_outstanding(env):
+    app,db=env;c=owner(app)
+    user=db.users.find_one({'email':'reviewer@example.com'})
+    uid=str(user['_id'])
+    create(c,db,'plan',title='My lead plan',lead_id=uid)
+    create(c,db,'plan',title='Someone else plan')
+    create(c,db,'action',title='Later task',owner_id=uid,due_date='2099-01-01',status='Open')
+    create(c,db,'action',title='Urgent task',owner_id=uid,due_date='2001-01-01',status='Open')
+    create(c,db,'action',title='Finished task',owner_id=uid,due_date='2001-01-01',status='Closed')
+    create(c,db,'action',title='Someone else task',due_date='2001-01-01',status='Open')
+    data=get(c,'/planning?org_id=does-not-exist&period_id=2025-P01').data
+    assert b'My lead plan' in data and b'Someone else plan' not in data
+    assert b'Finished task' not in data and b'Someone else task' not in data
+    assert data.index(b'Urgent task') < data.index(b'Later task')
+    assert b'Overdue' in data and b'My risks' in data and b'Manage milestones' in data
+    assert b'scope-filters' not in data and b'Weighted score' not in data

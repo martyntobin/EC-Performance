@@ -10,7 +10,22 @@
 {% if screen=='quick_add_milestone' %}{% include 'quick_milestone_form.html' %}
 {% elif screen=='quick' %}{% include 'quick_view.html' %}
 {% elif screen=='dashboard' %}
-<p class="intro">One view of delivery, risk and responsibility across the East Coast.</p>{% if not profile_complete %}<p class="notice">Configure your <a href="/settings">organisation lists</a>, then complete <a href="/profile">your profile</a>.</p>{% endif %}{{ filters(true) }}{{ scorecards(card) }}<div class="work-grid">{% for label,items in groups %}<section class="work-card"><h2>{{ label }} <span class="count">{{ items|length }}</span></h2>{% for r in items[:8] %}<a class="task-row" {% if r.kind=='milestone' %}data-quick-view{% endif %} href="{{ url_for('planning.quick',rid=r.plan_id,section='milestone') if r.kind=='milestone' else url_for('planning.detail',rid=r._id) }}"><span>{{ r.title }}<small>{{ r.get('due_date',r.get('period_id',r.get('to_date',''))) }}</small></span>{{ badge(r.rag) }}</a>{% else %}<p class="muted">Nothing assigned in this view.</p>{% endfor %}</section>{% endfor %}</div>{% if lookup_items|selectattr('kind','equalto','link')|list %}<h2>Reporting links</h2><div class="actions">{% for l in lookup_items if l.kind=='link' %}<a class="button secondary" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.name }}</a>{% endfor %}</div>{% endif %}
+<p class="intro">Your plans, open risks and outstanding actions. Overdue work appears first.</p>
+{% if not profile_complete %}<p class="notice">Complete <a href="/profile">your profile</a> so your organisation and function are recorded.</p>{% endif %}
+<div class="personal-summary" aria-label="Your outstanding work">
+{% for label,kind,items in groups %}<a href="#my-{{ kind }}"><strong>{{ items|length }}</strong><span>{{ 'Active plans' if kind=='plan' else 'Open risks' if kind=='risk' else 'Outstanding actions' }}</span></a>{% endfor %}
+<div class="{{ 'attention' if overdue_actions or overdue_milestones else '' }}"><strong>{{ overdue_actions + overdue_milestones }}</strong><span>Past due · {{ overdue_actions }} actions / {{ overdue_milestones }} plan milestones</span></div>
+</div>
+<div class="personal-work">
+{% for label,kind,items in groups %}<section class="work-card" id="my-{{ kind }}"><h2>{{ label }} <span class="count">{{ items|length }}</span></h2>
+{% if kind=='plan' %}<p class="muted">Plans where you are accountable, responsible or function lead.</p>{% elif kind=='risk' %}<p class="muted">Open risks you own, highest residual risk first.</p>{% else %}<p class="muted">Unclosed actions you own, earliest due first.</p>{% endif %}
+{% for r in items[:12] %}<article class="personal-task"><div><a href="{{ url_for('planning.detail',rid=r._id) }}">{{ r.title }}</a>
+{% if kind=='plan' %}<small>{{ r.outstanding }} outstanding milestones{% if r.overdue %} · <strong class="due-warning">{{ r.overdue }} past due</strong>{% endif %}</small><a class="plan-milestones" data-quick-view href="{{ url_for('planning.quick',rid=r._id,section='milestone') }}">Manage milestones</a>
+{% elif kind=='action' %}<small>Due {{ r.due_date }} · {% if r.due_date < today_date %}<strong class="due-warning">Overdue</strong>{% elif r.due_date==today_date %}<strong>Due today</strong>{% else %}{{ r.status }}{% endif %}</small>
+{% else %}<small>Residual risk score {{ r.residual_score }} · {{ r.status }}</small>{% endif %}</div>{{ badge(r.rag) }}</article>
+{% else %}<p class="muted">{{ 'No active plans assigned to you.' if kind=='plan' else 'No open risks assigned to you.' if kind=='risk' else 'You have no outstanding actions.' }}</p>{% endfor %}
+<a href="{{ url_for('planning.listing',kind=kind,mine=1,outstanding=1) }}">View all {{ label|lower }}</a></section>{% endfor %}
+</div>
 {% elif screen=='list' %}
 <p class="intro">{{ total }} records. Approved users share visibility across organisations.</p>{{ filters() }}{{ table(items) }}<div class="actions">{% if prev_url %}<a href="{{ prev_url }}">Previous page</a>{% endif %}<span>Page {{ number }}</span>{% if next_url %}<a href="{{ next_url }}">Next page</a>{% endif %}<a href="{{ url_for('planning.export',kind=kind,org_id=request.args.get('org_id',''),function_id=request.args.get('function_id',''),subfunction_id=request.args.get('subfunction_id','')) }}">Export active {{ kinds[kind]|lower }} in this scope (CSV)</a></div>
 {% elif screen=='form' %}
