@@ -21,7 +21,7 @@ def test_all_views_and_linked_records(env):
     m = create(c,db,'milestone',plan_id=p['_id'],period_id='2027-P13',status='Started - Major Issue')
     risk = create(c,db,'risk',plan_id=p['_id'],from_date='2026-04-01',to_date='2027-03-31',inherent_impact=5,inherent_likelihood=5,residual_impact=4,residual_likelihood=5,status='Open')
     a = create(c,db,'action',plan_id=p['_id'],due_date='2026-01-01',status='Open')
-    o = create(c,db,'opportunity',problem='Problem',proposal='Proposal',priority='High',status='New')
+    o = create(c,db,'opportunity',problem='Problem',wsm_area='Recovery',ldg_area='Whole Route',source_organisation='Network Rail',raised_by='Reviewer',date_raised='2026-12-04',right_time_impact='High',t3_impact='High',cancellations_impact='Medium',customer_impact='High',reputation_impact='Low',effort_score='4')
     for r in [p,m,risk,a,o]:
         assert get(c,'/planning/record/'+r['_id']).status_code==200
         assert get(c,'/planning/record/'+r['_id']+'/edit').status_code==200

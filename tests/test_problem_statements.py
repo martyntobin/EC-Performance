@@ -1,0 +1,64 @@
+import pytest
+from pymongo.errors import AutoReconnect
+from test_accounts import env, owner, get, post, request_member, issue, activate
+from test_planning import create, MEMBERSHIP
+from problem_statements import IMPACT_FIELDS
+
+DATA = dict(title='Improve dispatch',problem='Delays at stations',evidence='Observed dwell overruns',
+    wsm_area='Ops Plan',ldg_area='Whole Route',source_organisation='Network Rail',raised_by='Reviewer',
+    date_raised='2026-12-04',effort_score='6',**{k:'High' for k,_ in IMPACT_FIELDS})
+
+
+def test_problem_validation_and_conversion(env):
+    app,db=env;c=owner(app)
+    for key in ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','problem','title','effort_score'] + [k for k,_ in IMPACT_FIELDS]:
+        assert post(c,'/planning/opportunity/new',{**DATA,key:''}).status_code==400
+    assert post(c,'/planning/opportunity/new',{**DATA,'effort_score':'11'}).status_code==400
+    assert post(c,'/planning/opportunity/new',{**DATA,'right_time_impact':'Extreme'}).status_code==400
+    problem=create(c,db,'opportunity',**DATA)
+    db.planning_lookups.insert_one({'_id':'model-ops','kind':'system_model','name':'Operating Plan','active':True})
+    url='/planning/problem/'+problem['_id']+'/create-plan'
+    page=get(c,url)
+    assert page.status_code==200 and b'Observed dwell overruns' in page.data and b'value="model-ops" selected' in page.data
+    assert db.planning_records.count_documents({'kind':'plan'})==0
+    assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Open'
+    assert post(c,url,{'title':'Plan','source_revision':problem['revision']}).status_code==400
+    plan_form={'title':'Dispatch plan','description':'Delays at stations\nObserved dwell overruns',**MEMBERSHIP,'system_model_id':'model-ops','source_revision':problem['revision']}
+    assert post(c,url,{**plan_form,'source_revision':999}).status_code==409
+    response=post(c,url,plan_form)
+    assert response.status_code==303
+    plan=db.planning_records.find_one({'kind':'plan'})
+    source=db.planning_records.find_one({'_id':problem['_id']})
+    assert source['status']=='Closed' and source['plan_id']==plan['_id']
+    assert plan['source_problem_id']==problem['_id'] and plan['system_model_id']=='model-ops'
+    assert plan['problem_context']['effort_score']==6
+    assert b'Source problem statement' in get(c,response.location).data
+    assert b'linked plan' in get(c,'/planning/record/'+problem['_id']).data
+    # Retry with a valid token from a normal form; no second plan is created.
+    assert post(c,url,plan_form,form='/planning/plan/new').status_code==303
+    assert db.planning_records.count_documents({'kind':'plan'})==1
+    assert get(c,'/planning/record/'+problem['_id']+'/edit').status_code==409
+    listing=get(c,'/planning/opportunity').data
+    assert b'Problem Statements' in listing and b'View plan' in listing and b'Reviewer' in listing
+    member,user=request_member(app,db);activate(member,issue(c,user['_id']))
+    db.users.update_one({'_id':user['_id']},{'$set':{'role':'viewer'}})
+    assert get(member,url).status_code==403
+
+
+def test_conversion_recovers_after_insert_failure(env,monkeypatch):
+    app,db=env;c=owner(app)
+    problem=create(c,db,'opportunity',**DATA)
+    url='/planning/problem/'+problem['_id']+'/create-plan'
+    form={'title':'Prepared plan',**MEMBERSHIP,'source_revision':problem['revision']}
+    original=db.planning_records.update_one
+    def fail_insert(query,update,*args,**kwargs):
+        if '$setOnInsert' in update: raise AutoReconnect('simulated interruption')
+        return original(query,update,*args,**kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(db.planning_records,'update_one',fail_insert)
+        assert post(c,url,form).status_code==503
+    assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Open'
+    assert get(c,'/planning/record/'+problem['_id']+'/edit').status_code==409
+    assert post(c,url,form).status_code==303
+    assert db.planning_records.count_documents({'kind':'plan'})==1
+    assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Closed'

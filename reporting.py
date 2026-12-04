@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from flask import Blueprint, Response, abort, g, jsonify, render_template, request
 from scoring import DEFAULT_RULES, MILESTONE_RAG, OVERDUE, action_rag, individual_plan, overdue_milestone, risk_rag
 
-FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision')
+FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision', 'source_problem_id', 'wsm_area', 'ldg_area', 'source_organisation', 'raised_by', 'date_raised', 'right_time_impact', 't3_impact', 'cancellations_impact', 'customer_impact', 'reputation_impact', 'effort_score')
 
 
 def reporting_data(db):
@@ -47,6 +47,7 @@ def reporting_data(db):
             r['rag'] = action_rag(r,day)
             if r['rag']=='Red': r['status']='Late'
         row = {k:r.get(k) for k in FIELDS}
+        if kind=='opportunity': row['kind']='problem_statement'
         if isinstance(row['updated'],datetime): row['updated']=row['updated'].isoformat()
         rows.append(row)
     return {'schema_version':1,'generated_at_utc':now.isoformat(),'as_of_date':day.isoformat(),

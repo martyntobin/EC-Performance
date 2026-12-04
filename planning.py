@@ -15,17 +15,18 @@ from flask import Blueprint, Response, abort, flash, g, redirect, request, url_f
 from pymongo import ReturnDocument
 
 from plan_timeline import build_timeline
+from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
-KINDS = {'plan': 'Plans', 'milestone': 'Milestones', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Opportunities'}
+KINDS = {'plan': 'Plans', 'milestone': 'Milestones', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Problem Statements'}
 TEXT_FIELDS = {
     'plan': [('description', 'Description'), ('sketch_url', 'Sketch / supporting document URL')],
     'milestone': [('description', 'Description')],
     'risk': [('description', 'Risk description'), ('regions', 'Affected regions'), ('control', 'Controls and mitigations')],
     'action': [('description', 'Action detail')],
-    'opportunity': [('problem', 'Problem statement'), ('proposal', 'Proposed solution'), ('source', 'Source'), ('impact', 'Impact area')],
+    'opportunity': [('problem', 'Problem statement'), ('evidence', 'Further detail / evidence'), ('proposal', 'Legacy proposed solution'), ('source', 'Legacy source'), ('impact', 'Legacy impact area')],
 }
 LOOKUPS = {'system_model': 'System Performance Model', 'forum': 'Forums', 'flag': 'Plan flags', 'link': 'Reporting links'}
 OPPORTUNITY_STATUSES = ('New', 'Under review', 'Accepted', 'Not progressing', 'Delivered')
@@ -172,7 +173,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
                     system_models=list(lookups.find({'kind': 'system_model'}).sort('name', 1)), text_fields=TEXT_FIELDS,
                     milestone_statuses=MILESTONE_STATUSES, opportunity_statuses=OPPORTUNITY_STATUSES,
-                    assignment_email_ready=assignments.ready(), **kwargs)
+                    assignment_email_ready=assignments.ready(), wsm_models=WSM_MODELS, ldg_areas=LDG_AREAS, problem_orgs=ORGANISATIONS, impact_levels=IMPACTS, impact_fields=IMPACT_FIELDS, **kwargs)
 
     def render(screen, **kwargs):
         return page('planning', **context(screen=screen, **kwargs))
@@ -267,7 +268,8 @@ def register_planning(app, db, hierarchy, protected, page):
             query['title'] = {'$regex': re.escape(term), '$options': 'i'}
         if request.args.get('mine'):
             uid = str(g.user['_id'])
-            query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
+            if kind=='opportunity': query['created_by']=uid
+            if kind!='opportunity': query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
         if request.args.get('plan_id'):
             query['plan_id'] = request.args['plan_id']
         if kind == 'plan' and request.args.get('system_model_id'):
@@ -281,6 +283,25 @@ def register_planning(app, db, hierarchy, protected, page):
                       prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)
 
     def payload(kind, form, old=None):
+        if kind == 'opportunity':
+            value = {'title': text(form, 'title', 'Problem title', True, 200),
+                     'problem': text(form, 'problem', 'Problem statement', True),
+                     'evidence': text(form, 'evidence', 'Further detail / evidence'),
+                     'raised_by': text(form, 'raised_by', 'Raised by', True, 150),
+                     'date_raised': iso_date(form, 'date_raised', 'Date raised')}
+            for key, options in [('wsm_area', WSM_MODELS), ('ldg_area', LDG_AREAS), ('source_organisation', ORGANISATIONS)]:
+                value[key] = form.get(key, '')
+                if value[key] not in options:
+                    raise ValueError('Select a valid ' + key.replace('_',' ') + '.')
+            for key,label in IMPACT_FIELDS:
+                value[key] = form.get(key, '')
+                if value[key] not in IMPACTS: raise ValueError('Select ' + label + '.')
+            value['effort_score'] = number(form.get('effort_score'), 1, 10)
+            org = next((u for u in hierarchy.choices() if u['kind']=='organisation' and u['name']==ORGANISATIONS[value['source_organisation']]), None)
+            if not org: raise ValueError('The selected organisation is unavailable in Settings.')
+            value.update(org_id=org['_id'], org=org['name'], function_id='', function='', subfunction_id='', subfunction='')
+            value['status'] = old.get('status','Open') if old else 'Open'
+            return value
         value = {'title': text(form, 'title', 'Milestone' if kind == 'milestone' else 'Title', True, 2000 if kind == 'milestone' else 200)}
         for key, label in TEXT_FIELDS[kind]:
             value[key] = old.get(key, '') if old and kind == 'milestone' and key not in form else text(form, key, label, required=kind == 'opportunity' and key in ('problem', 'proposal'))
@@ -345,8 +366,8 @@ def register_planning(app, db, hierarchy, protected, page):
         return value
 
     def form_page(kind, record=None, error=None):
-        data = request.form if request.method == 'POST' else record or {'plan_id': request.args.get('plan_id', ''), **(hierarchy.profile(g.user) or {})}
-        return render('form', title=('Edit ' if record else 'New ') + kind, kind=kind, record=record, values=data,
+        data = request.form if request.method == 'POST' else record or {'raised_by':g.user['name'], 'date_raised':today().isoformat(), 'plan_id': request.args.get('plan_id', ''), **(hierarchy.profile(g.user) or {})}
+        return render('form', title=('Edit ' if record else 'New ') + ('problem statement' if kind=='opportunity' else kind), kind=kind, record=record, values=data,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error)
 
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
@@ -364,17 +385,61 @@ def register_planning(app, db, hierarchy, protected, page):
                           'history': [event('Created', after=value)], 'comments': [], 'assignment_events': assignments.events(value, None, g.user)}
                 records.insert_one(record)
                 assignments.queue_record(record['_id'])
-                flash(f'{kind.capitalize()} created.')
+                flash(('Problem statement' if kind=='opportunity' else kind.capitalize()) + ' created.')
                 return redirect(url_for('planning.detail', rid=record['_id']), 303)
             except (ValueError, HierarchyError) as exc:
                 return form_page(kind, error=str(exc)), 400
         return form_page(kind)
 
+    @bp.route('/planning/problem/<rid>/create-plan', methods=['GET','POST'])
+    @editor
+    def problem_to_plan(rid):
+        source = get_record(rid, 'opportunity')
+        if source.get('plan_id'):
+            return redirect(url_for('planning.detail', rid=source['plan_id']),303)
+        if source['archived'] or source.get('status')=='Closed': abort(409)
+        error = None
+        model = lookups.find_one({'kind':'system_model','name':WSM_MODELS.get(source.get('wsm_area')), 'active':True})
+        description = source.get('problem','')
+        if source.get('evidence'): description += '\n\nFurther detail / evidence:\n' + source['evidence']
+        values = {'title':source['title'], 'description':description, 'org_id':source.get('org_id',''),
+                  'system_model_id':model['_id'] if model else '', 'source_revision':source['revision']}
+        if request.method=='POST':
+            try:
+                pending = source.get('conversion_pending')
+                if not pending:
+                    revision = number(request.form.get('source_revision'),1,2147483647)
+                    value = payload('plan',request.form)
+                    value['source_problem_id'] = rid
+                    value['problem_context'] = {k:source.get(k) for k in ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','problem','evidence','effort_score'] + [k for k,_ in IMPACT_FIELDS]}
+                    pending = {'_id':'problem-plan-'+rid,'kind':'plan',**value,'revision':1,'archived':False,
+                               'created':stamp(),'updated':stamp(),'created_by':str(g.user['_id']),
+                               'history':[event('Created from problem statement',after={'source_problem_id':rid})],
+                               'comments':[], 'assignment_events':assignments.events(value,None,g.user)}
+                    if not records.update_one({'_id':rid,'revision':revision,'archived':False,
+                        'conversion_pending':{'$exists':False},'plan_id':{'$in':[None,'']}},
+                        {'$set':{'conversion_pending':pending},'$inc':{'revision':1}}).matched_count:
+                        abort(409)
+                # Deterministic ID and insert-only upsert make retries safe, including after a worker interruption.
+                records.update_one({'_id':pending['_id']},{'$setOnInsert':pending},upsert=True)
+                records.update_one({'_id':rid,'conversion_pending._id':pending['_id']},
+                    {'$set':{'plan_id':pending['_id'],'status':'Closed','updated':stamp()},
+                     '$unset':{'conversion_pending':''},'$inc':{'revision':1},
+                     '$push':{'history':event('Converted to plan',after={'plan_id':pending['_id'],'status':'Closed'})}})
+                assignments.queue_record(pending['_id'])
+                flash('Plan created. The linked problem statement is now closed.')
+                return redirect(url_for('planning.detail',rid=pending['_id']),303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+            values = request.form
+        return render('form',title='Create plan from problem statement',kind='plan',record=None,
+                      values=values,source_problem=source,plans=[],error=error), 400 if error else 200
+
     @bp.route('/planning/record/<rid>/edit', methods=['GET', 'POST'])
     @editor
     def edit(rid):
         old = get_record(rid)
-        if old['archived']:
+        if old['archived'] or old.get('conversion_pending') or (old['kind']=='opportunity' and old.get('plan_id')):
             abort(409)
         if request.method == 'POST':
             try:
@@ -391,7 +456,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     pushes['assignment_events'] = {'$each': pending}
                 if comment:
                     pushes['comments'] = {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': comment}
-                if not records.update_one({'_id': rid, 'revision': revision, 'archived': False}, {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
+                if not records.update_one({'_id': rid, 'revision': revision, 'archived': False, 'conversion_pending': {'$exists':False}}, {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
                     abort(409)
                 # Linked records retain their own audit trail when plan classification changes.
                 if old['kind'] == 'plan' and any(k in after for k in ('org_id', 'function_id', 'subfunction_id')):
@@ -412,6 +477,7 @@ def register_planning(app, db, hierarchy, protected, page):
         linked = [decorate(r) for r in records.find({'plan_id': rid, 'archived': False}).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent,
+                      source_problem=records.find_one({'_id':record.get('source_problem_id'), 'kind':'opportunity'}) if record.get('source_problem_id') else None,
                       plan_timeline=build_timeline(record, linked, list(periods.find()), today()) if record['kind']=='plan' else None)
 
     @bp.route('/planning/record/<rid>/quick-add-milestone', methods=['GET', 'POST'])
@@ -550,6 +616,7 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.post('/planning/record/<rid>/archive')
     @protected(admin=True)
     def archive(rid):
+        if get_record(rid).get('conversion_pending'): abort(409)
         record = get_record(rid)
         try:
             revision = number(request.form.get('revision'), 1, 2147483647)
@@ -572,7 +639,8 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(404)
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
         query = {**scope_query(request.args), 'kind': kind}
-        fields += ['system_model_id', 'system_model_name']
+        fields += ['system_model_id', 'system_model_name', 'source_problem_id']
+        if kind=='opportunity': fields += ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','effort_score'] + [k for k,_ in IMPACT_FIELDS]
         if kind == 'plan' and request.args.get('system_model_id'):
             query['system_model_id'] = request.args['system_model_id']
         rows = [fields]
