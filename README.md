@@ -6,7 +6,7 @@ The public landing page accepts account requests for a shared LNER and Network R
 
 Deploy the included Blueprint from this repository. Supply a dedicated Atlas connection as the Render secret `MONGODB_URI`. Scope its user to `readWrite` on `east_coast_planning` and restrict Atlas network access to the service's outbound addresses. The service uses a single long-lived MongoDB client per process. Database indexes are created on startup. The readiness endpoint is `/health`. Use Render's generated `SECRET_KEY` and `ADMIN_SETUP_KEY`. Render supplies the canonical origin through `RENDER_EXTERNAL_URL`. Set `PUBLIC_BASE_URL` explicitly if using a custom HTTPS domain.
 
-Open `/setup` using the setup key from the service's Environment settings. Create the first administrator with your own email and password. Setup closes automatically after the first administrator is created. Remove the setup key after initialisation. The owner can designate further approvers from the active accounts list.
+Open `/setup` using the setup key from the service's Environment settings, or use a private `/setup#<ADMIN_SETUP_KEY>` link. The browser reads the fragment locally and immediately removes it from the address bar; it is not sent in the page request. Keep this link private. Create the first administrator with your own email and password. Setup closes automatically after the first administrator is created. Remove the setup key after initialisation. The owner can designate further approvers from the active accounts list.
 
 ## Account administration
 

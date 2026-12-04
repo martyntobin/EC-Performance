@@ -129,9 +129,9 @@
                         {% elif view=="setup" %}
                             <div class="kicker"><i></i> INITIAL SETUP</div>
                             <h1 id="page-title">First administrator</h1>
-                            <p class="intro">Use the setup key from the Render service to create the first approver.</p>
+                            <p class="intro">Create your administrator account to review requests and manage access to the East Coast workspace.</p>
                             <form method="post" class="stack">
-                                {{ csrf() }}{{ field('Setup key', 'key', 'password') }}{{ field('Full name','name','text','name',maxlen=80) }}{{ field('Email address','email','email','email',maxlen=254) }}{{ orgfield() }}{{ field('Password · at least 15 characters','password','password','new-password',minlen=15) }}{{ submit("Create administrator") }}
+                                {{ csrf() }}<div data-setup-key>{{ field('Setup key', 'key', 'password',val=request.form.get('key','')) }}</div>{{ field('Full name','name','text','name',maxlen=80) }}{{ field('Email address','email','email','email',maxlen=254) }}{{ orgfield() }}{{ field('Password · at least 15 characters','password','password','new-password',minlen=15) }}{{ submit("Create administrator") }}
                             </form>
                         {% elif view=="issued" %}
                             <div class="symbol">{{ icon("mail") }}</div>

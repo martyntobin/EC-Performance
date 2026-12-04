@@ -14,6 +14,14 @@ if (activation && location.hash) {
   activation.value = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
 }
+const setupKey = document.querySelector('[data-setup-key] input[name="key"]');
+if (setupKey) {
+  if (location.hash) {
+    setupKey.value = location.hash.slice(1);
+    history.replaceState(null, "", location.pathname);
+  }
+  if (setupKey.value) setupKey.closest('[data-setup-key]').hidden = true;
+}
 const copy = document.getElementById("copy");
 copy?.addEventListener("click", async () => {
   const input = document.getElementById("issued-link");
