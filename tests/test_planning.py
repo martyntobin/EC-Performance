@@ -1,0 +1,163 @@
+from datetime import date, timedelta
+import json
+import pytest
+from test_accounts import env, owner, request_member, issue, activate, get, post, ADMIN, EMAIL, PW
+from scoring import *
+
+MEMBERSHIP = {'org_id':'org-network-rail','function_id':'test-fn','subfunction_id':'test-sub'}
+
+def create(c, db, kind, **values):
+    response = post(c, '/planning/'+kind+'/new', {'title':'Test '+kind, **MEMBERSHIP, **values})
+    assert response.status_code == 303, response.data.decode()
+    return db.planning_records.find_one({'_id':response.location.rsplit('/',1)[-1]})
+
+def test_all_views_and_linked_records(env):
+    app, db = env
+    c = owner(app)
+    for path in ['/workspace','/planning','/settings','/profile','/planning/reports'] + ['/planning/'+k for k in ['plan','milestone','risk','action','opportunity']] + ['/planning/'+k+'/new' for k in ['plan','milestone','risk','action','opportunity']] + ['/planning/settings/'+k for k in ['rag','periods','forum','flag','link','people','email','overview']]:
+        r = get(c,path)
+        assert r.status_code == 200, (path,r.data.decode())
+    p = create(c,db,'plan',description='A plan')
+    m = create(c,db,'milestone',plan_id=p['_id'],period_id='2027-P13',status='Started - Major Issue')
+    risk = create(c,db,'risk',plan_id=p['_id'],from_date='2026-04-01',to_date='2027-03-31',inherent_impact=5,inherent_likelihood=5,residual_impact=4,residual_likelihood=5,status='Open')
+    a = create(c,db,'action',plan_id=p['_id'],due_date='2026-01-01',status='Open')
+    o = create(c,db,'opportunity',problem='Problem',proposal='Proposal',priority='High',status='New')
+    for r in [p,m,risk,a,o]:
+        assert get(c,'/planning/record/'+r['_id']).status_code==200
+        assert get(c,'/planning/record/'+r['_id']+'/edit').status_code==200
+        assert get(c,'/planning/'+r['kind']+'/export').status_code==200
+    assert b'Late' in get(c,'/planning/record/'+a['_id']).data
+    assert get(c,'/planning?period_id=2027-P13').status_code==200
+
+
+def test_scoring_boundaries_and_worst():
+    rules=DEFAULT_RULES
+    green={'status':'Not Started','period_id':'p'}
+    red={'status':'Started - Major Issue','period_id':'p'}
+    amber={'status':'Delayed','period_id':'p'}
+    assert individual_plan([green,red],{'p'})=='Red'
+    assert MILESTONE_RAG[OVERDUE]=='Red'
+    assert individual_plan([{'status':'Complete','period_id':'p'}],{'p'})=='Complete'
+    assert plan_rollup([red]+[green]*4,rules)['rag']=='Green' # exactly20%
+    assert plan_rollup([red]*2+[green]*3,rules)['rag']=='Red'
+    assert plan_rollup([amber]*4+[green],rules)['rag']=='Green' # exactly80%
+    assert plan_rollup([amber]*5,rules)['rag']=='Amber'
+    low={'residual_impact':1,'residual_likelihood':1}
+    high={'residual_impact':5,'residual_likelihood':5}
+    mid={'residual_impact':3,'residual_likelihood':4}
+    assert risk_rollup([high,low],rules)['rag']=='Green' # exactly50%
+    assert risk_rollup([high,high,low],rules)['rag']=='Red'
+    assert risk_rollup([mid]+[low]*4,rules)['rag']=='Green'
+    assert risk_rollup([mid]*2+[low]*3,rules)['rag']=='Amber'
+    assert overall_rag('Red','Green','Green',rules)['rag']=='Amber'
+    assert overall_rag('Red','Green','Green',rules)['raw']==2.2
+    assert overall_rag('Green','Green','Green',rules)['weights']['Plans']==.6
+    assert overall_rag(None,'Green','Green',rules)['rag'] is None
+    half={**rules,'plan_weight':1,'risk_weight':2,'action_weight':1}
+    assert overall_rag('Red','Green','Green',half)['score']==2
+    period={'end':'2026-12-01'}
+    assert not overdue_milestone(green,period,date(2026,12,4))
+    assert overdue_milestone(green,period,date(2026,12,5))
+    assert not overdue_milestone(amber,period,date(2026,12,5))
+    assert action_rag({'status':'Open','due_date':'2026-12-04'},date(2026,12,4))=='Green'
+    assert action_rag({'status':'Closed','due_date':'2025-01-01'},date(2026,12,4))=='Green'
+
+
+def test_validation_concurrency_audit_overdue(env):
+    app,db=env;c=owner(app)
+    p=create(c,db,'plan')
+    m=create(c,db,'milestone',plan_id=p['_id'],period_id='2025-P01',status='Not Started')
+    detail='/planning/record/'+m['_id']
+    assert b'System Change - Overdue' in get(c,detail).data
+    current=db.planning_records.find_one({'_id':m['_id']})
+    assert current['revision']==2 and len(current['comments'])==1
+    get(c,detail)
+    assert db.planning_records.find_one({'_id':m['_id']})['revision']==2
+    update={**MEMBERSHIP,'title':'Changed','plan_id':p['_id'],'period_id':'2025-P01','status':'Complete','revision':2}
+    assert post(c,detail+'/edit',update).status_code==400 # explanation mandatory
+    assert post(c,detail+'/edit',{**update,'comment':'Delivery completed'}).status_code==303
+    assert post(c,detail+'/edit',{**update,'comment':'Stale overwrite'}).status_code==409
+    assert post(c,detail+'/comment',{'body':'Update','revision':3},detail).status_code==303
+    assert len(db.planning_records.find_one({'_id':m['_id']})['comments'])==3
+    assert post(c,'/planning/plan/new',{'title':'Invalid','org_id':'org-lner','function_id':'test-fn','subfunction_id':'test-sub'}).status_code==400
+    assert post(c,'/planning/plan/new',{'title':'Invalid URL',**MEMBERSHIP,'sketch_url':'javascript:alert(1)'}).status_code==400
+    assert post(c,'/planning/record/'+p['_id']+'/archive',{'revision':1},'/planning/record/'+p['_id']).status_code==303
+    assert db.planning_records.find_one({'_id':p['_id']})['archived'] is False
+
+
+def test_viewer_pbr_permissions_and_snapshots(env):
+    app,db=env;admin=owner(app)
+    member,user=request_member(app,db);activate(member,issue(admin,user['_id']))
+    p=create(admin,db,'plan',title='Original')
+    create(admin,db,'milestone',plan_id=p['_id'],period_id='2027-P09',status='Started - Major Issue')
+    risk=create(admin,db,'risk',from_date='2026-04-01',to_date='2027-03-31',inherent_impact=5,inherent_likelihood=5,residual_impact=2,residual_likelihood=2,status='Open')
+    create(admin,db,'action',due_date='2027-01-01',status='Open')
+    data={**MEMBERSHIP,'period_id':'2027-P09','summary':'Period assessment','risks':[risk['_id']]}
+    assert post(member,'/planning/reports',data).status_code==403
+    db.users.update_one({'_id':user['_id']},{'$set':{'pbr_access':True}})
+    for n in [1,2]:
+        response=post(member,'/planning/reports',data)
+        assert response.status_code==303,response.data
+        report=db.pbr_reports.find_one({'_id':response.location.rsplit('/',1)[-1]})
+        assert report['version']==n
+        assert get(member,response.location).status_code==200
+        assert get(member,response.location+'?format=csv').status_code==200
+        assert json.loads(get(member,response.location+'?format=json').data)['summary']=='Period assessment'
+    db.planning_records.update_one({'_id':p['_id']},{'$set':{'title':'New title'}})
+    assert b'Original' in get(member,response.location).data
+    db.users.update_one({'_id':user['_id']},{'$set':{'role':'viewer'}})
+    assert get(member,'/planning/plan').status_code==200
+    assert get(member,'/planning/plan/new').status_code==403
+    assert post(member,'/planning/record/'+p['_id']+'/comment',{'body':'No','revision':1},'/account').status_code==403
+    assert post(member,'/planning/reports',data).status_code==403
+    assert get(member,'/planning/settings/rag').status_code==403
+    assert get(app.test_client(),'/planning/plan/export').status_code==302
+
+
+def test_hierarchy_archive_and_settings(env):
+    app,db=env;c=owner(app)
+    from hierarchy import Hierarchy, HierarchyError
+    h=Hierarchy(db)
+    assert h.path(**{'org_id':'org-network-rail','function_id':'test-fn','subfunction_id':'test-sub'})['function']=='Operations'
+    assert post(c,'/settings',{'action':'rename','id':'test-fn','kind':'function','revision':1,'name':'Ops'}).status_code==303
+    assert h.profile(MEMBERSHIP)['function']=='Ops'
+    assert post(c,'/settings',{'action':'archive','id':'test-fn','kind':'function','revision':2}).status_code==303
+    assert not any(u['_id']=='test-sub' for u in h.choices())
+    with pytest.raises(HierarchyError): h.path(**MEMBERSHIP)
+    assert post(c,'/settings',{'action':'restore','id':'test-fn','kind':'function','revision':3}).status_code==303
+    assert post(c,'/planning/settings/forum',{'name':'Test forum','active':'yes'}).status_code==303
+    assert post(c,'/planning/settings/link',{'name':'Bad','url':'http://example.com','active':'yes'}).status_code==400
+    assert post(c,'/planning/settings/rag',{**DEFAULT_RULES,'revision':1,'risk_amber_min':20,'risk_red_min':18}).status_code==400
+    assert post(c,'/planning/settings/rag',{**DEFAULT_RULES,'revision':1,'plan_red_pct':25}).status_code==303
+    assert post(c,'/planning/settings/rag',{**DEFAULT_RULES,'revision':1}).status_code==409
+    assert get(c,'/planning/settings/periods?id=2027-P01').status_code==200
+    assert get(c,'/planning/reminders/overdue').status_code==200
+    ownerid=str(db.users.find_one({'email':ADMIN})['_id'])
+    assert get(c,'/planning/settings/people?id='+ownerid).status_code==200
+    assert post(c,'/planning/settings/people',{'id':ownerid,'revision':1,'role':'viewer',**MEMBERSHIP}).status_code==403
+
+
+def test_period_rollover_snapshot_and_csv_safety(env):
+    app,db=env;c=owner(app)
+    p=create(c,db,'plan',title='=formula')
+    create(c,db,'milestone',plan_id=p['_id'],period_id='2026-P13',status='Started - Major Issue')
+    create(c,db,'milestone',plan_id=p['_id'],period_id='2027-P01',status='Complete')
+    response=get(c,'/planning?period_id=2027-P01')
+    assert b'2 milestones' in response.data and b'Plans' in response.data
+    csv=get(c,'/planning/plan/export').data.decode('utf-8-sig')
+    assert "'=formula" in csv
+    response=post(c,'/planning/reports',{**MEMBERSHIP,'period_id':'2027-P01','summary':'Rollover'})
+    assert response.status_code==303
+    report=db.pbr_reports.find_one()
+    assert next(r for r in report['snapshot'] if r['kind']=='plan')['rag']=='Red'
+    assert report['card']['plan']['total']==2
+
+
+def test_action_owner_classification_and_xss(env):
+    app,db=env;c=owner(app)
+    member,user=request_member(app,db);activate(member,issue(c,user['_id']))
+    a=create(c,db,'action',title='<script>alert(1)</script>',owner_id=str(user['_id']),due_date='2027-01-01',status='Open',org_id='forged',function_id='forged',subfunction_id='forged')
+    assert a['org_id']=='org-network-rail'
+    page=get(c,'/planning/record/'+a['_id']).data
+    assert b'<script>alert(1)</script>' not in page
+    assert b'&lt;script&gt;' in page

@@ -25,6 +25,8 @@ from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.middleware.proxy_fix import ProxyFix
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
+from hierarchy import Hierarchy, HierarchyError, LABELS
+from planning import register_planning
 
 ORGS = ("LNER", "Network Rail", "Other organisation")
 PASSWORDS = PasswordHasher()
@@ -86,6 +88,7 @@ def create_app(config=None, database=None):
     if database is None:
         client = MongoClient(os.environ["MONGODB_URI"], tz_aware=True)
         database = client[os.environ.get("MONGODB_DB", "east_coast_planning")]
+    hierarchy = Hierarchy(database)
     users, sessions, limits = database.users, database.sessions, database.rate_limits
     users.create_index("email", unique=True)
     users.create_index("owner", unique=True, partialFilterExpression={"owner": True})
@@ -117,6 +120,8 @@ def create_app(config=None, database=None):
                 )
             if not g.user:
                 session.clear()
+            else:
+                g.user.update(hierarchy.profile(g.user) or {})
 
     @app.after_request
     def headers(response):
@@ -174,7 +179,12 @@ def create_app(config=None, database=None):
         return decorate(fn) if fn else decorate
 
     def page(view, **kwargs):
-        return render_template("main.html", view=view, orgs=ORGS, **kwargs)
+        if not hasattr(g, 'user'):
+            g.user = None
+        units = hierarchy.choices()
+        return render_template("main.html", view=view, orgs=[u["name"] for u in units if u["kind"] == "organisation"],
+                               org_units=units, hierarchy_ready=hierarchy.ready(),
+                               profile_complete=bool(g.user and hierarchy.profile(g.user)), **kwargs)
 
     def sign_out():
         if session.get("access"):
@@ -212,7 +222,11 @@ def create_app(config=None, database=None):
                 email_field(),
                 request.form.get("org"),
             )
-            if not 1 <= len(name) <= 80 or not valid_email(email) or org not in ORGS:
+            try:
+                membership = hierarchy.path(request.form.get('org_id', ''), request.form.get('function_id', ''), request.form.get('subfunction_id', ''))
+            except HierarchyError as error:
+                return page('register', error=str(error)), 400
+            if not 1 <= len(name) <= 80 or not valid_email(email):
                 return (
                     page(
                         "register",
@@ -225,7 +239,7 @@ def create_app(config=None, database=None):
                     {
                         "name": name,
                         "email": email,
-                        "org": org,
+                        **membership,
                         "status": "pending",
                         "role": "member",
                         "version": 1,
@@ -349,7 +363,7 @@ def create_app(config=None, database=None):
                 not valid_email(email)
                 or not 1 <= len(name) <= 80
                 or not good_password(password)
-                or org not in ORGS
+                or org not in [u["name"] for u in hierarchy.choices() if u["kind"] == "organisation"]
             ):
                 return (
                     page(
@@ -387,7 +401,45 @@ def create_app(config=None, database=None):
     @app.get("/workspace")
     @protected
     def workspace():
-        return page("workspace")
+        if not hierarchy.profile(g.user) and g.user.get('role') != 'admin':
+            return redirect(url_for('profile'))
+        app.extensions["planning"]["reconcile"]()
+        return app.extensions["planning"]["dashboard"]()
+
+    @app.route('/profile', methods=['GET', 'POST'])
+    @protected
+    def profile():
+        if request.method == 'POST':
+            try:
+                membership = hierarchy.path(request.form.get('org_id', ''), request.form.get('function_id', ''), request.form.get('subfunction_id', ''))
+            except HierarchyError as error:
+                return page('profile', error=str(error)), 400
+            if hierarchy.profile(g.user) and g.user.get('role') != 'admin':
+                return page('profile', error='Ask an administrator to change your reviewed organisation details.'), 403
+            users.update_one({'_id': g.user['_id'], 'version': g.user['version'], 'status': 'active'},
+                             {'$set': {**membership, 'updated': now()}, '$push': {'profile_history': {'at': now(), 'by': g.user['_id'], **membership}}})
+            flash('Your organisation details have been saved.')
+            return redirect(url_for('workspace'), 303)
+        return page('profile')
+
+    @app.route('/settings', methods=['GET', 'POST'])
+    @protected(admin=True)
+    def settings():
+        error = None
+        code = 200
+        if request.method == 'POST':
+            try:
+                flash(hierarchy.save(request.form, g.user['_id']))
+                return redirect(url_for('settings', section=request.form.get('kind', 'organisation')), 303)
+            except HierarchyError as exc:
+                error, code = str(exc), 400
+        units = hierarchy.all()
+        names = {u['_id']: u['name'] for u in units}
+        section = request.args.get('section', request.form.get('kind', 'organisation'))
+        if section not in LABELS:
+            abort(404)
+        return page('settings', units=units, unit_names=names, section=section, list_labels=LABELS, error=error), code
+
 
     @app.route("/account", methods=["GET", "POST"])
     @protected
@@ -466,6 +518,8 @@ def create_app(config=None, database=None):
             .skip((number - 1) * 25)
             .limit(26)
         )
+        for record in records:
+            record.update(hierarchy.profile(record) or {})
         counts = {s: users.count_documents({"status": s}) for s in STATES}
         counts["recovery"] = users.count_documents(
             {"recovery": True, "status": "active"}
@@ -598,7 +652,7 @@ def create_app(config=None, database=None):
         )
 
     for code, title, detail in [
-        (403, "Access restricted", "An authorised approver is required for this page."),
+        (403, "Access restricted", "Your account does not have permission to perform this action."),
         (
             404,
             "Page unavailable",
@@ -606,8 +660,8 @@ def create_app(config=None, database=None):
         ),
         (
             409,
-            "Account already updated",
-            "Refresh the approval queue to see the current account status.",
+            "Record already updated",
+            "Another change has been saved. Reopen the record and check the latest version before trying again.",
         ),
         (429, "Too many attempts", "Please wait 15 minutes before trying again."),
     ]:
@@ -616,4 +670,5 @@ def create_app(config=None, database=None):
             return page("problem", title=title, message=detail), code
 
         app.register_error_handler(code, handler)
+    register_planning(app, database, hierarchy, protected, page)
     return app

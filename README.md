@@ -1,6 +1,6 @@
 # East Coast Performance Planning System
 
-The public landing page accepts account requests for a shared LNER and Network Rail workspace. An approver verifies the requester and issues a single-use activation link. The recipient sets their password from that link. The initial release contains account management and approvals. Planning records and operational data are outside this release.
+The public landing page accepts account requests for a shared LNER and Network Rail workspace. An approver verifies the requester and issues a single-use activation link. The recipient sets their password from that link. The workspace contains plans, milestones, risks, actions, opportunities and period business review (PBR) snapshots. Measures and their ingestion/calculations are intentionally excluded.
 
 ## Render deployment
 
@@ -10,10 +10,10 @@ Open `/setup` using the setup key from the service's Environment settings, or us
 
 ## Account administration
 
-1. Requesters submit a name, email address and organisation. No password or session is issued at registration.
+1. Requesters submit a name, email address, organisation, function and sub-function from administrator-managed linked lists. No password or session is issued at registration.
 2. Administrators open **Account approvals**, check identity and need with an established contact and approve or decline.
 3. After approval, use **Open email draft** to send the link to the registered address from your work mailbox. Sending is manual. Links expire after 24 hours. Reissuing an activation link invalidates the previous one.
-4. Members can change their name or password. The reviewed organisation and email address remain fixed. Password recovery requests appear in the approval queue. Revocation blocks subsequent requests immediately, including requests using an existing session.
+4. Members can change their name or password. Reviewed organisation details can be changed by administrators; email addresses remain fixed. Password recovery requests appear in the approval queue. Revocation blocks subsequent requests immediately, including requests using an existing session.
 5. The first administrator retains control of reviewer appointments. The account system does not confer organisational identity from an email domain or a self-declared organisation.
 
 ## Local verification
@@ -30,3 +30,36 @@ The train illustration is not displayed. Official logo files are served locally 
 - Network Rail: https://www.networkrailmediacentre.co.uk/Content/img/network-rail-logo.png (official media centre header asset).
 
 The names and logos remain the property of their respective organisations.
+
+## Planning setup and permissions
+
+Configure Settings → Organisation lists first: organisations, their functions, then each function’s sub-functions. No functional structure is invented or populated from confidential example names. Existing accounts complete their profile; administrators can configure the lists without a complete profile. Archived list entries retain history and are hidden from new selections.
+
+Administrators manage reference data, users and planning records. Members can create and edit planning records and append comments. Viewers can read and export but cannot mutate planning records. PBR generation additionally requires the PBR permission (administrators have it). Only the owner can appoint/change administrators. All approved users can view records across organisations; scope filters do not provide data isolation.
+
+Records are revision-checked to reject stale updates. Status changes need an update note. Comments and audit events are append-only through the application. Administrators archive/restore records; plans cannot be archived while active linked records remain. No production sample planning records are seeded.
+
+## Scoring contract
+
+- Green = 1, Amber = 2, Red = 3. Individual plans use the **worst** milestone RAG in the selected/current and previous periods. An all-complete plan is Complete. A plan with no milestones is unscored. Untouched future work is Green; when there is no eligible period but other work has started, its worst score is shown.
+- Not Started / Started On-Track / Complete milestones score Green. Delayed / Started - Minor Issue score Amber. Started - Major Issue / System Change - Overdue score Red.
+- Aggregate Plans: Red when red milestones are **more than 20%**; otherwise Amber when red+amber are **more than 80%**. Counts use the selected and immediately previous calendar periods, including across financial-year boundaries.
+- Residual risk score is impact × likelihood (each 1–5). Defaults: Red >=18, Amber >=11, otherwise Green. Aggregate Risks: Red if more than 50% are red; otherwise Amber if more than 20% are amber. Includes open risks whose dates overlap the selected period.
+- Actions: Red if any unclosed action is overdue as of the London calendar date, otherwise Green. Future open actions are not overdue. Closed actions remain in the denominator.
+- Overall retains the original relative weights 45:20:10 after removing Measures: Plans 60%, Risks 26⅔%, Actions 13⅓%. The weighted 1/2/3 score rounds to the nearest integer, halves upwards. No additional worst-category override is applied. Component scores remain visible.
+- An empty category is unscored; overall stays unscored if any category has no data. Missing data is never silently Green or redistributed among other categories.
+- Settings permit threshold, relative weight and grace-period changes. Saved PBR reports preserve the rules and values at generation. Live historical-period views use current record status, not reconstructed historical state.
+
+## Periods and operational limits
+
+Reference periods for financial years ending 2025–2029 are seeded once from the [ORR railway period calendar](https://dataportal.orr.gov.uk/media/2250/railway-period-dates.ods). Administrators maintain subsequent periods. Dates and period numbers are validated; overlapping periods are rejected. Financial year means the year ending in March. Existing period edits are preserved across deployments.
+
+Not Started and Started On-Track milestones become System Change - Overdue after period-end plus three grace days. Reconciliation runs on authenticated workspace access, with an idempotent version check and a system comment. It does **not** run unattended while the free web service sleeps. A dedicated scheduler is not configured.
+
+Account activation, period reminders and overdue action reminders use manual email drafts. No SMTP provider, automated email sending or delivery tracking is configured. The two reminder templates can be edited and drafts prepared for assigned users. Nothing is sent by the server.
+
+PBR reports provide a summary, four achievement/action slots, up to four highlighted risks, versioned snapshots, printable output and CSV/JSON exports. Snapshot generation is a sequential read, not a multi-document transactional database snapshot; use a reporting cut-off when users are editing concurrently. External reporting URLs are configurable; existing Tableau dashboards are not automatically connected. CSV exports escape formula prefixes. Opportunity statuses are New, Under review, Accepted, Not progressing and Delivered; these are explicit new defaults where the supplied guide did not enumerate choices.
+
+## Verification coverage
+
+Automated tests cover approval/activation/recovery/revocation, CSRF, hierarchy parent validation and archiving, all planning page renders, linked CRUD, append-only comments, optimistic concurrency, overdue idempotency, strict RAG boundaries, weighted rounding, viewer restrictions, PBR permission/versioning/snapshot preservation, unsafe URLs and settings permissions. Tests use an isolated MongoDB test double unless a dedicated test MongoDB URI is supplied.

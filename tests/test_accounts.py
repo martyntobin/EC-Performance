@@ -31,6 +31,9 @@ def env():
         },
         db,
     )
+    db.org_units.insert_many([
+        {'_id':'test-fn','kind':'function','parent':'org-network-rail','name':'Operations','name_key':'operations','active':True,'revision':1},
+        {'_id':'test-sub','kind':'subfunction','parent':'test-fn','name':'Delivery','name_key':'delivery','active':True,'revision':1}])
     try:
         yield app, db
     finally:
@@ -79,7 +82,7 @@ def request_member(app, db):
         {
             "email": EMAIL.upper(),
             "name": "Member",
-            "org": "Network Rail",
+            "org_id": "org-network-rail", "function_id": "test-fn", "subfunction_id": "test-sub",
             "role": "admin",
             "status": "active",
         },
@@ -108,7 +111,7 @@ def test_registration_requires_approval_and_activation(env):
     assert post(member, "/login", {"email": EMAIL, "password": PW}).status_code == 401
     assert (
         post(
-            member, "/", {"email": EMAIL, "name": "Changed", "org": "LNER"}
+            member, "/", {"email": EMAIL, "name": "Changed", "org_id":"org-network-rail","function_id":"test-fn","subfunction_id":"test-sub"}
         ).status_code
         == 303
     )

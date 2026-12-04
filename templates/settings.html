@@ -1,0 +1,18 @@
+<p><a href="/planning/settings/people">Users and permissions</a> · <a href="/planning/settings/rag">RAG rules</a> · <a href="/planning/settings/periods">Periods</a> · <a href="/planning/settings/forum">Forums</a> · <a href="/planning/settings/flag">Plan flags</a> · <a href="/planning/settings/link">Reporting links</a> · <a href="/planning/settings/email">Email templates</a> · <a href="/planning/settings/overview">Usage</a></p>
+<div class="kicker"><i></i> ADMINISTRATION</div>
+<h1 id="page-title">Organisation settings</h1>
+<p class="intro">Define the lists people use when joining the workspace. Each function belongs to an organisation; each sub-function belongs to a function.</p>
+<nav class="filters" aria-label="Organisation settings">{% for key,label in list_labels.items() %}<a href="{{ url_for('settings', section=key) }}" {% if section==key %}aria-current="page"{% endif %}>{{ label }}s</a>{% endfor %}</nav>
+{% if not hierarchy_ready %}<p class="notice">Finish adding at least one function and sub-function to enable new account requests.</p>{% endif %}
+<div class="settings-grid">
+<section class="settings-create"><h2>Add {{ list_labels[section]|lower }}</h2>
+<form method="post" class="stack">{{ csrf() }}<input type="hidden" name="action" value="create"><input type="hidden" name="kind" value="{{ section }}">
+{% if section!='organisation' %}<label class="field"><span>{{ 'Organisation' if section=='function' else 'Function' }}</span><select name="parent" required><option value="">Select a parent</option>{% for unit in org_units if unit.kind == ('organisation' if section=='function' else 'function') %}<option value="{{ unit._id }}">{% if unit.parent %}{{ unit_names[unit.parent] }} / {% endif %}{{ unit.name }}</option>{% endfor %}</select></label>{% endif %}
+{{ field('Name','name',maxlen=100) }}{{ submit('Add entry', 'add') }}</form>
+<p class="muted">Renaming preserves existing links. Archive entries to remove them from new selections while retaining historical records.</p></section>
+<section><h2>{{ list_labels[section] }}s</h2><div class="settings-entries">{% for unit in units if unit.kind==section %}<article>
+<div class="row-heading"><strong>{{ unit.name }}</strong><span class="status-chip {{ 'muted' if unit.active else 'archived' }}">{{ 'Active' if unit.active else 'Archived' }}</span></div>
+{% if unit.parent %}<p class="muted">{{ unit_names.get(unit.parent,'Parent unavailable') }}</p>{% endif %}
+<form method="post" class="rename-form">{{ csrf() }}<input type="hidden" name="action" value="rename"><input type="hidden" name="kind" value="{{ section }}"><input type="hidden" name="id" value="{{ unit._id }}"><input type="hidden" name="revision" value="{{ unit.revision }}"><label class="field"><span>Rename {{ unit.name }}</span><input name="name" value="{{ unit.name }}" required maxlength="100"></label><button class="secondary small">Save</button></form>
+<form method="post">{{ csrf() }}<input type="hidden" name="kind" value="{{ section }}"><input type="hidden" name="id" value="{{ unit._id }}"><input type="hidden" name="revision" value="{{ unit.revision }}"><button class="text-button" name="action" value="{{ 'archive' if unit.active else 'restore' }}" {% if unit.active %}data-confirm="Archive this entry? It and its children will no longer appear in new selections."{% endif %}>{{ 'Archive entry' if unit.active else 'Reactivate entry' }}</button></form>
+</article>{% else %}<p class="empty">No entries yet. Add the first {{ list_labels[section]|lower }}.</p>{% endfor %}</div></section></div>

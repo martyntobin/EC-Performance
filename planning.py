@@ -1,0 +1,589 @@
+"""Approved-user planning workspace. All writes are permission checked and audited."""
+import csv
+import io
+import json
+import re
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from functools import wraps
+from pathlib import Path
+from urllib.parse import urlsplit, urlencode
+from zoneinfo import ZoneInfo
+
+from bson import ObjectId
+from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for
+from pymongo import ReturnDocument
+
+from hierarchy import HierarchyError
+from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
+                     individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
+
+KINDS = {'plan': 'Plans', 'milestone': 'Milestones', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Opportunities'}
+TEXT_FIELDS = {
+    'plan': [('description', 'Description'), ('sketch_url', 'Sketch / supporting document URL')],
+    'milestone': [('description', 'Description')],
+    'risk': [('description', 'Risk description'), ('regions', 'Affected regions'), ('control', 'Controls and mitigations')],
+    'action': [('description', 'Action detail')],
+    'opportunity': [('problem', 'Problem statement'), ('proposal', 'Proposed solution'), ('source', 'Source'), ('impact', 'Impact area')],
+}
+LOOKUPS = {'forum': 'Forums', 'flag': 'Plan flags', 'link': 'Reporting links'}
+OPPORTUNITY_STATUSES = ('New', 'Under review', 'Accepted', 'Not progressing', 'Delivered')
+RULE_LABELS = {'plan_red_pct': 'Plans: Red when red milestones exceed (%)', 'plan_amber_pct': 'Plans: Amber when red + amber milestones exceed (%)',
+ 'risk_red_pct': 'Risks: Red when red risks exceed (%)', 'risk_amber_pct': 'Risks: Amber when amber risks exceed (%)',
+ 'risk_red_min': 'Individual risk: Red from residual score', 'risk_amber_min': 'Individual risk: Amber from residual score',
+ 'plan_weight': 'Plans: relative weight', 'risk_weight': 'Risks: relative weight', 'action_weight': 'Actions: relative weight', 'grace_days': 'Milestone overdue grace (days after period end)'}
+EMAIL_DEFAULTS = {
+ 'period': {'subject': 'Performance planning — period update', 'body': 'Please review your plans and update milestone progress for the current period in the East Coast Performance Planning System.'},
+ 'overdue': {'subject': 'Performance planning — overdue actions', 'body': 'Please review your overdue actions in the East Coast Performance Planning System and record an update or revised completion date.'},
+}
+
+
+def today():
+    return datetime.now(ZoneInfo('Europe/London')).date()
+
+
+def stamp():
+    return datetime.now(timezone.utc)
+
+
+def clean_url(value):
+    if not value:
+        return ''
+    parsed = urlsplit(value)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or any(c.isspace() for c in value):
+        raise ValueError('Use a complete HTTPS web address without credentials or spaces.')
+    return value
+
+
+def number(value, low, high):
+    try:
+        result = int(value)
+    except (TypeError, ValueError):
+        raise ValueError('Enter a whole number.')
+    if not low <= result <= high:
+        raise ValueError(f'Enter a number between {low} and {high}.')
+    return result
+
+
+def text(form, key, label, required=False, maximum=5000):
+    value = form.get(key, '').strip()
+    if (required and not value) or len(value) > maximum:
+        raise ValueError(f'{label} must contain {"1 to " if required else "at most "}{maximum} characters.')
+    return value
+
+
+def iso_date(form, key, label):
+    value = form.get(key, '')
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise ValueError(f'Enter a valid {label.lower()}.')
+
+
+def csv_response(rows, filename):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    for row in rows:
+        values = []
+        for item in row:
+            value = '' if item is None else str(item)
+            if value.lstrip().startswith(('=', '+', '-', '@')) or value.startswith(('\t', '\r', '\n')):
+                value = "'" + value
+            values.append(value)
+        writer.writerow(values)
+    return Response('\ufeff' + output.getvalue(), mimetype='text/csv', headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+
+
+def register_planning(app, db, hierarchy, protected, page):
+    bp = Blueprint('planning', __name__)
+    records, periods, settings, lookups, reports = db.planning_records, db.planning_periods, db.planning_settings, db.planning_lookups, db.pbr_reports
+    records.create_index([('kind', 1), ('archived', 1), ('updated', -1)])
+    records.create_index([('plan_id', 1), ('kind', 1)])
+    records.create_index([('owner_id', 1), ('kind', 1)])
+    periods.create_index([('year', 1), ('number', 1)], unique=True)
+    reports.create_index([('scope', 1), ('version', 1)], unique=True)
+    for period in json.loads((Path(__file__).parent / 'data/periods.json').read_text()):
+        periods.update_one({'_id': period['_id']}, {'$setOnInsert': period}, upsert=True)
+    settings.update_one({'_id': 'rag'}, {'$setOnInsert': {'values': DEFAULT_RULES, 'revision': 1, 'history': []}}, upsert=True)
+    for key, value in EMAIL_DEFAULTS.items():
+        settings.update_one({'_id': 'email-' + key}, {'$setOnInsert': {**value, 'revision': 1, 'history': []}}, upsert=True)
+
+    def editor(handler):
+        @wraps(handler)
+        @protected
+        def checked(*args, **kwargs):
+            if g.user['role'] not in ('admin', 'member'):
+                abort(403)
+            return handler(*args, **kwargs)
+        return checked
+
+    def rules():
+        return {**DEFAULT_RULES, **settings.find_one({'_id': 'rag'})['values']}
+
+    def event(action, before=None, after=None, message=''):
+        return {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'action': action,
+                'before': before or {}, 'after': after or {}, 'message': message}
+
+    def get_record(rid, kind=None):
+        criteria = {'_id': rid}
+        if kind:
+            criteria['kind'] = kind
+        record = records.find_one(criteria)
+        if not record:
+            abort(404)
+        return record
+
+    def period_context(selected=None):
+        ordered = list(periods.find().sort('start', 1))
+        current = next((p for p in ordered if p['_id'] == selected), None) if selected else next((p for p in ordered if p['start'] <= today().isoformat() <= p['end']), None)
+        if selected and not current:
+            abort(400)
+        previous = next((p for p in reversed(ordered) if current and p['end'] < current['start']), None)
+        return ordered, current, {p['_id'] for p in (previous, current) if p}
+
+    def reconcile():
+        """Idempotent on-access reconciliation; no scheduler or mail delivery is implied."""
+        pmap = {p['_id']: p for p in periods.find()}
+        grace = rules()['grace_days']
+        for m in records.find({'kind': 'milestone', 'archived': False, 'status': {'$in': ['Not Started', 'Started On-Track']}}):
+            if overdue_milestone(m, pmap.get(m['period_id']), today(), grace):
+                when = stamp()
+                message = f"System change due to not being updated on time; last status was {m['status']} on {m['updated'].date().isoformat()}."
+                records.update_one({'_id': m['_id'], 'revision': m['revision'], 'status': m['status']}, {
+                    '$set': {'status': OVERDUE, 'updated': when}, '$inc': {'revision': 1},
+                    '$push': {'history': {'at': when, 'by': 'system', 'name': 'System', 'action': 'Overdue', 'before': {'status': m['status']}, 'after': {'status': OVERDUE}, 'message': message},
+                              'comments': {'at': when, 'by': 'system', 'name': 'System', 'body': message}}})
+
+    @bp.before_request
+    def require_profile():
+        if g.user:
+            if g.user['role'] != 'admin' and not hierarchy.profile(g.user):
+                return redirect(url_for('profile'))
+            reconcile()
+
+    def context(**kwargs):
+        people = list(db.users.find({'status': 'active'}, {'name': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
+        ps, current, ids = period_context()
+        return dict(kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
+                    periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
+                    can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
+                    lookup_items=list(lookups.find({'active': True}).sort('name', 1)), text_fields=TEXT_FIELDS,
+                    milestone_statuses=MILESTONE_STATUSES, opportunity_statuses=OPPORTUNITY_STATUSES,
+                    **kwargs)
+
+    def render(screen, **kwargs):
+        return page('planning', **context(screen=screen, **kwargs))
+
+    def scope_query(args):
+        query = {'archived': False}
+        for key in ('org_id', 'function_id', 'subfunction_id'):
+            if args.get(key):
+                query[key] = args[key]
+        return query
+
+    def decorate(record, pids=None, config=None):
+        r = dict(record)
+        config = config or rules()
+        if r['kind'] == 'plan':
+            ms = list(records.find({'kind': 'milestone', 'plan_id': r['_id'], 'archived': False}))
+            r['rag'] = individual_plan(ms, pids if pids is not None else period_context()[2])
+        elif r['kind'] == 'milestone':
+            r['rag'] = MILESTONE_RAG[r['status']]
+        elif r['kind'] == 'risk':
+            r['rag'] = risk_rag(r['residual_impact'], r['residual_likelihood'], config)
+            r['inherent_score'] = r['inherent_impact'] * r['inherent_likelihood']
+            r['residual_score'] = r['residual_impact'] * r['residual_likelihood']
+        elif r['kind'] == 'action':
+            r['rag'] = action_rag(r, today())
+            r['display_status'] = 'Late' if r['rag'] == 'Red' else r['status']
+        else:
+            r['rag'] = None
+        r.update(hierarchy.profile(r) or {})
+        owner_id = r.get('owner_id') or r.get('responsible_id')
+        person = db.users.find_one({'_id': ObjectId(owner_id)}, {'name': 1}) if owner_id and ObjectId.is_valid(owner_id) else None
+        r['owner_name'] = person['name'] if person else r.get('external_owner') or 'Unassigned'
+        return r
+
+    def scorecard(args):
+        _, period, pids = period_context(args.get('period_id'))
+        scoped = list(records.find(scope_query(args)))
+        config = rules()
+        milestones = [r for r in scoped if r['kind'] == 'milestone' and r['period_id'] in pids]
+        risks = [r for r in scoped if r['kind'] == 'risk' and r['status'] != 'Closed' and (not period or r['from_date'] <= period['end'] and r['to_date'] >= period['start'])]
+        actions = [r for r in scoped if r['kind'] == 'action']
+        plan, risk = plan_rollup(milestones, config), risk_rollup(risks, config)
+        action = ('Red' if any(action_rag(r, today()) == 'Red' for r in actions) else 'Green') if actions else None
+        overall = overall_rag(plan['rag'], risk['rag'], action, config)
+        return {'plan': plan, 'risk': risk, 'action': {'rag': action, 'total': len(actions), 'late': sum(action_rag(r, today()) == 'Red' for r in actions)},
+                'overall': overall, 'period': period, 'rules': config, 'as_of': today().isoformat()}, scoped
+
+    @bp.get('/planning')
+    @protected
+    def dashboard():
+        card, scoped = scorecard(request.args)
+        uid = str(g.user['_id'])
+        mine = [decorate(r) for r in scoped if r.get('owner_id') == uid]
+        upcoming = (today() + timedelta(days=30)).isoformat()
+        groups = [('My milestones', [r for r in mine if r['kind'] == 'milestone' and r['status'] != 'Complete']),
+                  ('My overdue actions', [r for r in mine if r['kind'] == 'action' and r['rag'] == 'Red']),
+                  ('My upcoming actions · 30 days', [r for r in mine if r['kind'] == 'action' and r['status'] != 'Closed' and today().isoformat() <= r['due_date'] <= upcoming]),
+                  ('My open risks', [r for r in mine if r['kind'] == 'risk' and r['status'] != 'Closed'])]
+        return render('dashboard', title='My workspace', card=card, groups=groups)
+
+    @bp.get('/planning/<kind>')
+    @protected
+    def listing(kind):
+        if kind not in KINDS:
+            abort(404)
+        query = scope_query(request.args)
+        query['kind'] = kind
+        if request.args.get('archived') == '1':
+            query['archived'] = True
+        term = request.args.get('q', '').strip()[:120]
+        if term:
+            query['title'] = {'$regex': re.escape(term), '$options': 'i'}
+        if request.args.get('mine'):
+            uid = str(g.user['_id'])
+            query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
+        if request.args.get('plan_id'):
+            query['plan_id'] = request.args['plan_id']
+        count = records.count_documents(query)
+        index = max(1, min(request.args.get('page', 1, type=int), 100000))
+        data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
+        def page_url(n):
+            return url_for('planning.listing', kind=kind, **{**request.args.to_dict(), 'page': n})
+        return render('list', title=KINDS[kind], kind=kind, items=data, total=count, number=index,
+                      prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)
+
+    def owner_value(form, key):
+        value = form.get(key, '')
+        if value and (not ObjectId.is_valid(value) or not db.users.find_one({'_id': ObjectId(value), 'status': 'active'})):
+            raise ValueError('Select an active account for the owner or responsibility.')
+        return value
+
+    def payload(kind, form, old=None):
+        value = {'title': text(form, 'title', 'Title', True, 200)}
+        for key, label in TEXT_FIELDS[kind]:
+            value[key] = text(form, key, label, required=kind == 'opportunity' and key in ('problem', 'proposal'))
+        if kind == 'plan':
+            value.update(hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id')))
+            value['sketch_url'] = clean_url(value['sketch_url'])
+            for key in ('accountable_id', 'responsible_id', 'lead_id'):
+                value[key] = owner_value(form, key)
+            value['flags'] = form.getlist('flags')
+            allowed = {r['_id'] for r in lookups.find({'kind': 'flag', 'active': True})}
+            if not set(value['flags']) <= allowed:
+                raise ValueError('Choose an available plan flag.')
+        else:
+            plan_id = form.get('plan_id', '')
+            linked = records.find_one({'_id': plan_id, 'kind': 'plan', 'archived': False}) if plan_id else None
+            if (plan_id and not linked) or (kind == 'milestone' and not linked):
+                raise ValueError('Select an active plan.')
+            value['plan_id'] = plan_id
+            if kind != 'opportunity':
+                value['owner_id'] = owner_value(form, 'owner_id')
+                value['external_owner'] = text(form, 'external_owner', 'External owner', maximum=150) if not value['owner_id'] else ''
+            if kind == 'milestone':
+                value['period_id'] = form.get('period_id', '')
+                if not periods.find_one({'_id': value['period_id']}):
+                    raise ValueError('Select a reporting period.')
+                status = form.get('status')
+                if status not in MILESTONE_STATUSES and not (old and old['status'] == OVERDUE and status == OVERDUE):
+                    raise ValueError('Select a milestone status. Overdue is set by the system.')
+                value['status'] = status
+            elif kind == 'risk':
+                value['from_date'] = iso_date(form, 'from_date', 'Risk start date')
+                value['to_date'] = iso_date(form, 'to_date', 'Risk end date')
+                if value['from_date'] > value['to_date']:
+                    raise ValueError('Risk end date must be on or after its start date.')
+                for key in ('inherent_impact', 'inherent_likelihood', 'residual_impact', 'residual_likelihood'):
+                    value[key] = number(form.get(key), 1, 5)
+                value['status'] = form.get('status', 'Open')
+            elif kind == 'action':
+                value['due_date'] = iso_date(form, 'due_date', 'Expected completion date')
+                value['forum_id'] = form.get('forum_id', '')
+                if value['forum_id'] and not lookups.find_one({'_id': value['forum_id'], 'kind': 'forum', 'active': True}):
+                    raise ValueError('Select an active forum.')
+                value['status'] = form.get('status', 'Open')
+            elif kind == 'opportunity':
+                value['priority'] = form.get('priority', 'Medium')
+                value['status'] = form.get('status', 'New')
+                if value['priority'] not in ('Low', 'Medium', 'High') or value['status'] not in OPPORTUNITY_STATUSES:
+                    raise ValueError('Select a valid priority and status.')
+            if kind in ('risk', 'action') and value['status'] not in ('Open', 'Closed'):
+                raise ValueError('Select Open or Closed; Late is calculated automatically.')
+            membership = hierarchy.profile(linked) if linked else None
+            if kind == 'action' and value.get('owner_id'):
+                person = db.users.find_one({'_id': ObjectId(value['owner_id'])})
+                membership = hierarchy.profile(person) or membership
+            value.update(membership or hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id')))
+        return value
+
+    def form_page(kind, record=None, error=None):
+        data = request.form if request.method == 'POST' else record or {'plan_id': request.args.get('plan_id', ''), **(hierarchy.profile(g.user) or {})}
+        return render('form', title=('Edit ' if record else 'New ') + kind, kind=kind, record=record, values=data,
+                      plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error)
+
+    @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
+    @editor
+    def create(kind):
+        if kind not in KINDS:
+            abort(404)
+        if request.method == 'POST':
+            try:
+                value = payload(kind, request.form)
+                record = {'_id': uuid.uuid4().hex, 'kind': kind, **value, 'revision': 1, 'archived': False,
+                          'created': stamp(), 'updated': stamp(), 'created_by': str(g.user['_id']),
+                          'history': [event('Created', after=value)], 'comments': []}
+                records.insert_one(record)
+                flash(f'{kind.capitalize()} created.')
+                return redirect(url_for('planning.detail', rid=record['_id']), 303)
+            except (ValueError, HierarchyError) as exc:
+                return form_page(kind, error=str(exc)), 400
+        return form_page(kind)
+
+    @bp.route('/planning/record/<rid>/edit', methods=['GET', 'POST'])
+    @editor
+    def edit(rid):
+        old = get_record(rid)
+        if old['archived']:
+            abort(409)
+        if request.method == 'POST':
+            try:
+                value = payload(old['kind'], request.form, old)
+                revision = number(request.form.get('revision'), 1, 2147483647)
+                comment = text(request.form, 'comment', 'Update note', maximum=5000)
+                if value.get('status') != old.get('status') and not comment:
+                    raise ValueError('Explain the status change in the update note.')
+                before = {key: old.get(key) for key in value if old.get(key) != value[key]}
+                after = {key: value[key] for key in before}
+                pushes = {'history': event('Updated', before, after, comment)}
+                if comment:
+                    pushes['comments'] = {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': comment}
+                if not records.update_one({'_id': rid, 'revision': revision, 'archived': False}, {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
+                    abort(409)
+                # Linked records retain their own audit trail when plan classification changes.
+                if old['kind'] == 'plan' and any(k in after for k in ('org_id', 'function_id', 'subfunction_id')):
+                    membership = {k: value[k] for k in ('org_id','org','function_id','function','subfunction_id','subfunction')}
+                    for child in records.find({'plan_id': rid, 'kind': {'$in': ['milestone', 'risk']}}):
+                        records.update_one({'_id': child['_id'], 'revision': child['revision']}, {'$set': membership, '$inc': {'revision': 1}, '$push': {'history': event('Plan classification updated', after=membership)}})
+                flash('Changes saved.')
+                return redirect(url_for('planning.detail', rid=rid), 303)
+            except (ValueError, HierarchyError) as exc:
+                return form_page(old['kind'], old, str(exc)), 400
+        return form_page(old['kind'], old)
+
+    @bp.get('/planning/record/<rid>')
+    @protected
+    def detail(rid):
+        record = decorate(get_record(rid))
+        linked = [decorate(r) for r in records.find({'plan_id': rid, 'archived': False}).sort('updated', -1)] if record['kind'] == 'plan' else []
+        parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
+        return render('detail', title=record['title'], record=record, linked=linked, parent=parent)
+
+    @bp.post('/planning/record/<rid>/comment')
+    @editor
+    def comment(rid):
+        record = get_record(rid)
+        try:
+            body = text(request.form, 'body', 'Comment', True)
+            revision = number(request.form.get('revision'), 1, 2147483647)
+        except ValueError:
+            abort(400)
+        if not records.update_one({'_id': rid, 'revision': revision, 'archived': False}, {'$set': {'updated': stamp()}, '$inc': {'revision': 1},
+                    '$push': {'comments': {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': body}, 'history': event('Comment added')}}).matched_count:
+            abort(409)
+        return redirect(url_for('planning.detail', rid=rid), 303)
+
+    @bp.post('/planning/record/<rid>/archive')
+    @protected(admin=True)
+    def archive(rid):
+        record = get_record(rid)
+        try:
+            revision = number(request.form.get('revision'), 1, 2147483647)
+        except ValueError:
+            abort(400)
+        if record['kind'] == 'plan' and not record['archived'] and records.count_documents({'plan_id': rid, 'archived': False}):
+            flash('Archive the linked milestones, risks and actions first. This prevents orphaned work.')
+            return redirect(url_for('planning.detail', rid=rid), 303)
+        if record['archived'] and record.get('plan_id') and get_record(record['plan_id'])['archived']:
+            flash('Restore the parent plan first.')
+            return redirect(url_for('planning.detail', rid=rid), 303)
+        if not records.update_one({'_id': rid, 'revision': revision}, {'$set': {'archived': not record['archived'], 'updated': stamp()}, '$inc': {'revision': 1}, '$push': {'history': event('Restored' if record['archived'] else 'Archived')}}).matched_count:
+            abort(409)
+        return redirect(url_for('planning.detail', rid=rid), 303)
+
+    @bp.get('/planning/<kind>/export')
+    @protected
+    def export(kind):
+        if kind not in KINDS:
+            abort(404)
+        fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
+        query = {**scope_query(request.args), 'kind': kind}
+        rows = [fields]
+        for record in records.find(query).sort('title', 1):
+            data = decorate(record)
+            rows.append([data.get(k, '') for k in fields])
+        return csv_response(rows, f'east-coast-{kind}.csv')
+
+    @bp.route('/planning/reports', methods=['GET', 'POST'])
+    @protected
+    def pbr():
+        error = None
+        if request.method == 'POST':
+            if g.user['role'] != 'admin' and not (g.user['role'] == 'member' and g.user.get('pbr_access')):
+                abort(403)
+            try:
+                org_id, function_id = request.form.get('org_id'), request.form.get('function_id')
+                org = next((u for u in hierarchy.choices() if u['_id'] == org_id and u['kind'] == 'organisation'), None)
+                fn = next((u for u in hierarchy.choices() if u['_id'] == function_id and u['kind'] == 'function' and u['parent'] == org_id), None)
+                if not org or not fn:
+                    raise ValueError('Select an organisation and one of its functions.')
+                period_id = request.form.get('period_id', '')
+                if not periods.find_one({'_id': period_id}):
+                    raise ValueError('Select a reporting period.')
+                summary = text(request.form, 'summary', 'Performance summary', True)
+                achievements = [text(request.form, f'achievement{i}', f'Achievement / action {i}', maximum=1500) for i in range(1, 5)]
+                selected = list(dict.fromkeys(request.form.getlist('risks')))
+                if len(selected) > 4:
+                    raise ValueError('Choose no more than four risks.')
+                args = {'org_id': org_id, 'function_id': function_id, 'period_id': period_id}
+                card, scoped = scorecard(args)
+                risk_ids = {r['_id'] for r in scoped if r['kind'] == 'risk'}
+                if not set(selected) <= risk_ids:
+                    raise ValueError('Choose risks within the selected organisation and function.')
+                scope = f'{org_id}/{function_id}/{period_id}'
+                counter = db.planning_counters.find_one_and_update({'_id': scope}, {'$inc': {'value': 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+                report = {'_id': uuid.uuid4().hex, 'scope': scope, 'org_id': org_id, 'function_id': function_id,
+                    'org': org['name'], 'function': fn['name'], 'period_id': period_id, 'version': counter['value'],
+                    'created': stamp(), 'author': g.user['name'], 'summary': summary, 'achievements': achievements, 'selected_risks': selected,
+                    'card': card, 'snapshot': [{k: v for k, v in decorate(r, period_context(period_id)[2], card['rules']).items() if k not in ('history','comments')} for r in scoped]}
+                reports.insert_one(report)
+                return redirect(url_for('planning.report', rid=report['_id']), 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        query = {k: request.args[k] for k in ('org_id','function_id','period_id') if request.args.get(k)}
+        return render('reports', title='Period business review', report_list=list(reports.find(query, {'snapshot': 0}).sort('created', -1).limit(100)),
+                      risks=list(records.find({'kind': 'risk', 'archived': False}).sort('title', 1)), error=error), 400 if error else 200
+
+    @bp.get('/planning/reports/<rid>')
+    @protected
+    def report(rid):
+        report = reports.find_one({'_id': rid})
+        if not report:
+            abort(404)
+        if request.args.get('format') == 'json':
+            return Response(json.dumps(report, default=str, indent=2), mimetype='application/json', headers={'Content-Disposition': f'attachment; filename="pbr-{rid}.json"'})
+        if request.args.get('format') == 'csv':
+            rows = [['Record', 'Title', 'Status', 'RAG', 'Organisation', 'Function', 'Sub-function']]
+            rows.extend([[r['kind'], r['title'], r.get('status',''), r.get('rag',''),r.get('org',''),r.get('function',''),r.get('subfunction','')] for r in report['snapshot']])
+            return csv_response(rows, f'pbr-{rid}.csv')
+        return render('report', title='Period business review', report=report, card=report['card'])
+
+    @bp.route('/planning/settings/<section>', methods=['GET', 'POST'])
+    @protected(admin=True)
+    def config(section):
+        if section not in ('rag', 'periods', 'forum', 'flag', 'link', 'people', 'email', 'overview'):
+            abort(404)
+        error = None
+        if request.method == 'POST':
+            try:
+                form = request.form
+                if section == 'rag':
+                    values = {k: number(form.get(k), 0 if k.endswith('_pct') or k == 'grace_days' else 1,
+                              100 if k.endswith('_pct') else 30 if k == 'grace_days' else 25 if k.endswith('_min') else 1000) for k in DEFAULT_RULES}
+                    if values['risk_amber_min'] >= values['risk_red_min']:
+                        raise ValueError('The risk Amber threshold must be lower than Red.')
+                    rev = number(form.get('revision'), 1, 2147483647)
+                    if not settings.update_one({'_id': 'rag', 'revision': rev}, {'$set': {'values': values}, '$inc': {'revision': 1}, '$push': {'history': event('RAG rules updated', after=values)}}).matched_count:
+                        abort(409)
+                elif section == 'periods':
+                    year, period_num = number(form.get('year'), 2000, 2100), number(form.get('number'), 1, 13)
+                    start, end = iso_date(form, 'start', 'Start date'), iso_date(form, 'end', 'End date')
+                    pid = f'{year}-P{period_num:02d}'
+                    if start > end or periods.find_one({'_id': {'$ne': pid}, 'start': {'$lte': end}, 'end': {'$gte': start}}):
+                        raise ValueError('Periods must not overlap; end must be on or after start.')
+                    if not (f'{year-1}-04-01' <= start <= end <= f'{year}-03-31'):
+                        raise ValueError('Period dates must fall within the specified financial year ending in March.')
+                    old = periods.find_one({'_id': pid})
+                    data = {'year': year, 'number': period_num, 'name': f'{year-1}/{str(year)[2:]} · P{period_num:02d}', 'start': start, 'end': end}
+                    if old:
+                        if not periods.update_one({'_id': pid, 'revision': number(form.get('revision'),1,2147483647)}, {'$set': data, '$inc': {'revision': 1}, '$push': {'history': event('Period updated', after=data)}}).matched_count:
+                            abort(409)
+                    else:
+                        periods.insert_one({'_id': pid, **data, 'revision': 1, 'history': [event('Period created', after=data)]})
+                elif section in LOOKUPS:
+                    key = form.get('id')
+                    data = {'name': text(form, 'name', 'Name', True, 150), 'kind': section, 'active': form.get('active') == 'yes'}
+                    if section == 'link':
+                        data['url'] = clean_url(text(form, 'url', 'URL', True, 2000))
+                    if key:
+                        if not lookups.update_one({'_id': key, 'kind': section, 'revision': number(form.get('revision'),1,2147483647)}, {'$set': data, '$inc': {'revision':1}, '$push': {'history': event('Lookup updated', after=data)}}).matched_count:
+                            abort(409)
+                    else:
+                        lookups.insert_one({'_id': uuid.uuid4().hex, **data, 'revision': 1, 'history': [event('Lookup created', after=data)]})
+                elif section == 'people':
+                    uid = form.get('id', '')
+                    if not ObjectId.is_valid(uid):
+                        abort(404)
+                    target = db.users.find_one({'_id': ObjectId(uid)})
+                    if not target:
+                        abort(404)
+                    role = form.get('role')
+                    if role not in ('member', 'viewer', 'admin'):
+                        raise ValueError('Choose a valid permission level.')
+                    if (target.get('owner') and role != 'admin') or (not g.user.get('owner') and (role == 'admin' or target['role'] == 'admin')):
+                        abort(403)
+                    membership = hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id'))
+                    patch = {**membership, 'role': role, 'pbr_access': form.get('pbr_access') == 'yes', 'updated': stamp()}
+                    if not db.users.update_one({'_id': target['_id'], 'version': number(form.get('revision'),1,2147483647)}, {'$set': patch, '$inc': {'version':1}, '$push': {'profile_history': event('Access / profile updated', after=patch)}}).matched_count:
+                        abort(409)
+                    flash('User updated. Their existing sessions have been signed out.')
+                elif section == 'email':
+                    key = form.get('id')
+                    if key not in ('email-period','email-overdue'):
+                        abort(400)
+                    data = {'subject': text(form,'subject','Subject',True,200), 'body': text(form,'body','Message',True)}
+                    if not settings.update_one({'_id': key, 'revision': number(form.get('revision'),1,2147483647)}, {'$set': data, '$inc': {'revision':1}, '$push': {'history': event('Email template updated',after=data)}}).matched_count:
+                        abort(409)
+                else:
+                    abort(400)
+                flash('Settings saved.')
+                return redirect(url_for('planning.config', section=section), 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        chosen = None
+        if section == 'periods' and request.args.get('id'):
+            chosen = periods.find_one({'_id': request.args['id']})
+        if section == 'people' and ObjectId.is_valid(request.args.get('id','')):
+            chosen = db.users.find_one({'_id': ObjectId(request.args['id'])}, {'password_hash': 0, 'link_hash': 0})
+        stats = []
+        if section == 'overview':
+            for unit in hierarchy.all():
+                if unit['kind'] == 'function':
+                    stats.append({'name': unit['name'], 'org': next((u['name'] for u in hierarchy.all() if u['_id'] == unit['parent']), ''),
+                        'users': db.users.count_documents({'function_id': unit['_id'], 'status': 'active'}),
+                        **{k: records.count_documents({'kind': k, 'function_id': unit['_id'], 'archived':False}) for k in KINDS}})
+        return render('config', title='Settings', section=section, rule_doc=settings.find_one({'_id':'rag'}), rule_labels=RULE_LABELS,
+                      entries=list(lookups.find({'kind':section}).sort('name',1)), chosen=chosen,
+                      all_people=list(db.users.find({}, {'name':1,'email':1,'role':1,'status':1,'pbr_access':1}).sort('name',1)) if section=='people' else [],
+                      email_templates=list(settings.find({'_id': {'$in':['email-period','email-overdue']}})), stats=stats, error=error), 400 if error else 200
+
+    @bp.get('/planning/reminders/<kind>')
+    @protected(admin=True)
+    def reminders(kind):
+        if kind not in EMAIL_DEFAULTS:
+            abort(404)
+        template = settings.find_one({'_id': 'email-' + kind})
+        recipients = []
+        for person in db.users.find({'status':'active'}).sort('name',1):
+            assigned = list(records.find({'owner_id': str(person['_id']), 'archived':False, 'kind':'action' if kind=='overdue' else 'milestone'}))
+            assigned = [r for r in assigned if action_rag(r,today())=='Red'] if kind=='overdue' else [r for r in assigned if r['status']!='Complete']
+            if assigned:
+                body = template['body'] + '\n\n' + '\n'.join(r['title'] for r in assigned)
+                recipients.append({'name':person['name'], 'email':person['email'], 'count':len(assigned),
+                    'mailto':'mailto:'+person['email']+'?'+urlencode({'subject':template['subject'],'body':body})})
+        return render('reminders', title='Reminder drafts', recipients=recipients, reminder_kind=kind)
+
+    app.register_blueprint(bp)
+    app.extensions['planning'] = {'reconcile': reconcile, 'dashboard': dashboard}

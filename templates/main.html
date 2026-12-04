@@ -23,6 +23,14 @@
 {% macro orgfield() %}<label class="field"><span>Organisation</span><span class="input-wrap"><select name="org" required><option disabled
                                                                                                                                  value=""
                                                                                                                                  {% if not request.form.get('org') %}selected{% endif %}>Select your organisation</option>{% for org in orgs %}<option {% if request.form.get('org')==org %}selected{% endif %}>{{ org }}</option>{% endfor %}</select>{{ icon("chevron") }}</span></label>{% endmacro %}
+{% macro membershipfields(current=none) %}
+<div class="membership-fields" data-hierarchy>
+{% for kind,key,label,parentkey in [('organisation','org_id','Organisation',''),('function','function_id','Function','org_id'),('subfunction','subfunction_id','Sub-function','function_id')] %}
+<label class="field"><span>{{ label }}</span><select name="{{ key }}" data-level="{{ kind }}" required><option value="">Select {{ label|lower }}</option>{% for unit in org_units if unit.kind==kind %}<option value="{{ unit._id }}" data-parent="{{ unit.parent }}" {% if request.form.get(key, current.get(key,'') if current else '')==unit._id or (kind=='organisation' and current and not current.get('org_id') and unit.name==current.get('org')) %}selected{% endif %}>{{ unit.name }}</option>{% endfor %}</select></label>
+{% endfor %}
+<p class="muted">If your team is missing, ask an administrator to add it before requesting access.</p>
+</div>
+{% endmacro %}
 {% macro submit(text, ico='') %}<button class="primary"
                                         type="submit">{% if ico %}{{ icon(ico) }}{% endif %}{{ text }}</button>{% endmacro %}
 {% macro reviewbutton(u, action, label, confirm='') %}<form class="inline"
@@ -31,7 +39,7 @@
                                                                                               name="action"
                                                                                               value="{{ action }}"
                                                                                               {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
-{% set pagetitles = {'register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access')} %}
+{% set pagetitles = {'register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Organisation settings','profile':'Your organisation','planning':title|default('Planning')} %}
 <!DOCTYPE html>
 <html lang="en-GB">
     <head>
@@ -41,8 +49,8 @@
         <meta name="description"
               content="Account access for East Coast performance planning.">
         <title>{{ pagetitles.get(view,'Account access') }} · East Coast Performance Planning</title>
-        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-logos') }}">
-        <script src="{{ url_for('static',filename='portal.js') }}" defer></script>
+        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-planning-v2') }}">
+        <script src="{{ url_for('static',filename='portal.js',v='20261204-planning-v2') }}" defer></script>
     </head>
     <body>
         <a class="skip" href="#content">Skip to content</a>
@@ -51,9 +59,9 @@
                 <a class="brand" href="{{ url_for('workspace') if g.user else '/' }}">
 <span>East Coast<small>Performance Planning System</small></span></a>
                 <nav aria-label="Main navigation">{% if g.user %}<a href="{{ url_for('account') }}">My account</a><form class="inline" action="{{ url_for('logout') }}" method="post">{{ csrf() }}<button class="nav-button">Sign out</button></form>{% else %}<a class="help-nav" href="{{ url_for('help_page') }}">{{ icon("help") }} Access help</a>{% endif %}</nav></div></header>
-            <main class="container" id="content">
+            {% if g.user %}<nav class="app-nav" aria-label="Planning navigation"><a href="/workspace">Overview</a>{% for key,label in [('plan','Plans'),('milestone','Milestones'),('risk','Risks'),('action','Actions'),('opportunity','Opportunities')] %}<a href="/planning/{{ key }}">{{ label }}</a>{% endfor %}<a href="/planning/reports">PBR reports</a>{% if g.user.role=='admin' %}<a href="/review">Approvals</a><a href="/settings">Settings</a>{% endif %}</nav>{% endif %}<main class="container" id="content">
                 <div class="breadcrumb"><span>East Coast</span>{{ icon("right") }}<span>{{ 'Account access' if not g.user else 'Planning workspace' }}</span>{% if view not in ["register","login","workspace"] %}{{ icon("right") }}<strong>{{ pagetitles[view] }}</strong>{% endif %}</div>
-                {% set wide = view in ['review','account','workspace'] %}
+                {% set wide = view in ['review','account','workspace','settings','planning'] %}
                 <div class="layout {{ 'wide' if wide else '' }}">
                     <section class="panel {{ 'workspace-panel' if wide else '' }}"
                              aria-labelledby="page-title">
@@ -65,12 +73,13 @@
                             <div class="tabs" aria-label="Account access"><a href="/register"
                                                                              {% if view=='register' %}aria-current="page"{% endif %}>{{ icon("add") }} Request access</a><a href="/login" {% if view=='login' %}aria-current="page"{% endif %}>{{ icon("login") }} Sign in</a></div>
                         {% endif %}
-                        {% if view == "register" %}
+                        {% if view == "planning" %}{% include "planning.html" %}
+                        {% elif view == "register" %}
                             <div class="kicker"><i></i> LNER / NETWORK RAIL</div>
                             <h1 id="page-title">Request an account</h1>
                             <p class="intro">Use your work email so an administrator can verify your request to join the East Coast planning workspace.</p>
                             <form method="post" class="stack">
-                                {{ csrf() }}{{ field('Full name','name','text','name','Enter your full name',request.form.get('name',''),80) }}{{ field('Email address','email','email','email','you@organisation.co.uk',request.form.get('email',''),254) }}{{ orgfield() }}{{ submit('Request access', 'add') }}
+                                {{ csrf() }}{{ field('Full name','name','text','name','Enter your full name',request.form.get('name',''),80) }}{{ field('Email address','email','email','email','you@organisation.co.uk',request.form.get('email',''),254) }}{{ membershipfields() }}{% if hierarchy_ready %}{{ submit('Request access', 'add') }}{% else %}<p class="notice">Account requests will open once the administrator has configured the organisation lists.</p>{% endif %}
                             </form>
                             <div class="footnote">{{ icon("shield") }}<span>Once approved, you’ll receive a link to set your password.</span></div>
                         {% elif view=="login" %}
@@ -135,7 +144,7 @@
                             <p class="intro">Account access is managed by East Coast planning administrators.</p>
                             <details open>
                                 <summary>How do I get access?</summary>
-                                <p>Submit your name, email address and organisation. An administrator reviews the request and sends an activation link to the address you supplied. Open it within 24 hours to set your password.</p>
+                                <p>Submit your name, email address, organisation, function and sub-function. An administrator reviews the request and sends an activation link to the address you supplied. Open it within 24 hours to set your password.</p>
                             </details>
                             <details>
                                 <summary>My activation link has expired</summary>
@@ -146,11 +155,16 @@
                                 <p><a href="/forgot">Request a password reset</a> using your registered email address. An administrator will review the request.</p>
                             </details>
                             <a class="back" href="/register">Request an account</a>
+                        {% elif view=="settings" %}
+                            {% include 'settings.html' %}
+                        {% elif view=="profile" %}
+                            <h1 id="page-title">Your organisation</h1><p class="intro">Tell us where you work so plans and responsibilities can be linked to the right team.</p>
+                            {% if hierarchy_ready %}<form method="post" class="stack">{{ csrf() }}{{ membershipfields(g.user) }}{{ submit('Save organisation details') }}</form>{% else %}<p class="notice">The organisation lists are being configured. {% if g.user.role=='admin' %}<a href="/settings">Set up the lists</a>.{% else %}Ask an administrator to add your function and sub-function.{% endif %}</p>{% endif %}
                         {% elif view=="workspace" %}
                             <div class="kicker"><i></i> PERFORMANCE PLANNING</div>
                             <h1 id="page-title">Welcome, {{ g.user.name.split()[0] }}</h1>
                             <p class="intro">Your account is active. The planning workspace will appear here as the system is developed.</p>
-                            <div class="cards"><a class="account-card" href="/account">{{ icon("user") }}<strong>My account</strong><span>Manage your details and password.</span></a>{% if g.user.role=="admin" %}<a class="account-card" href="/review">{{ icon("shield") }}<strong>Account approvals</strong><span>Review requests and manage access.</span></a>{% endif %}</div>
+                            {% if not profile_complete %}<p class="notice">Complete <a href="/profile">your organisation details</a>. {% if g.user.role=='admin' %}Configure your <a href="/settings">organisation lists</a> first if needed.{% endif %}</p>{% endif %}<div class="cards"><a class="account-card" href="/account">{{ icon("user") }}<strong>My account</strong><span>Manage your details and password.</span></a>{% if g.user.role=="admin" %}<a class="account-card" href="/review">{{ icon("shield") }}<strong>Account approvals</strong><span>Review requests and manage access.</span></a><a class="account-card" href="/settings">{{ icon("shield") }}<strong>Settings</strong><span>Manage organisations, functions and sub-functions.</span></a>{% endif %}</div>
                         {% elif view=="account" %}
                             <a class="back top" href="/workspace">My workspace</a>
                             <h1 id="page-title">My account</h1>
@@ -166,11 +180,11 @@
                                         <dd>
                                             {{ g.user.org }}
                                         </dd>
-                                        <dt>Access</dt>
+                                        <dt>Function</dt><dd>{{ g.user.function|default('Not set') }}</dd><dt>Sub-function</dt><dd>{{ g.user.subfunction|default('Not set') }}</dd><dt>Access</dt>
                                         <dd>
-                                            {{ 'Administrator' if g.user.role=='admin' else 'Approved member' }}
+                                            {{ 'Administrator' if g.user.role=='admin' else 'Viewer · read only' if g.user.role=='viewer' else 'Member · edit planning records' }}
                                         </dd>
-                                    </dl>
+                                    </dl>{% if not profile_complete or g.user.role=='admin' %}<p><a href="/profile">Update organisation details</a></p>{% endif %}
                                     <form method="post" class="stack">
                                         {{ csrf() }}<input type="hidden" name="action" value="name">{{ field('Full name','name','text','name',val=g.user.name,maxlen=80) }}{{ submit("Save name") }}
                                     </form>
@@ -188,7 +202,7 @@
                             <p class="intro">Check the requester’s identity and business need before approving access. Send activation and recovery links only to the registered email address.</p>
                             <div class="filters">{% for key,label in [('pending','Pending'),('invited','Awaiting activation'),('active','Active'),('recovery','Recovery requests'),('declined','Declined'),('revoked','Revoked')] %}<a href="{{ url_for('review',status=key) }}"
                                                                                                                                                                                                                                        {% if key==status %}aria-current="page"{% endif %}>{{ label }} <b>{{ counts[key] }}</b></a>{% endfor %}</div>
-                            <div class="directory">{% for u in records %}<article><div><h2>{{ u.name }}</h2><p>{{ u.email }} · {{ u.org }}</p><small>Requested {{ u.created.strftime("%d %b %Y") }}{% if u.role=="admin" %} · Administrator{% endif %}</small></div><div class="actions">
+                            <div class="directory">{% for u in records %}<article><div><h2>{{ u.name }}</h2><p>{{ u.email }} · {{ u.org }}{% if u.function %} / {{ u.function }} / {{ u.subfunction }}{% endif %}</p><small>Requested {{ u.created.strftime("%d %b %Y") }}{% if u.role=="admin" %} · Administrator{% endif %}</small></div><div class="actions">
                                 {% if status in ["pending","declined","revoked"] %}{{ reviewbutton(u,'approve','Approve and create link') }}{% endif %}
                                 {% if status=="pending" %}{{ reviewbutton(u,'decline','Decline','Decline this request?') }}{% elif status=="invited" %}{{ reviewbutton(u,'reissue','Reissue link') }}{% elif status=="recovery" and (u.role!="admin" or g.user.owner) %}{{ reviewbutton(u,'reset','Issue recovery link') }}{% endif %}
                                 {% if status in ["active","invited"] and not u.owner and (u.role!="admin" or g.user.owner) %}{{ reviewbutton(u,'revoke','Revoke access','Revoke access and invalidate all sessions?') }}{% endif %}
