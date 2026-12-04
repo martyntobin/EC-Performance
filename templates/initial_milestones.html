@@ -1,0 +1,13 @@
+{% macro milestone_row(title='',period='',owner='',status='Not Started') %}
+<fieldset data-initial-milestone><legend>Milestone</legend>
+<label class="field"><span>Milestone / intended output</span><textarea name="milestone_title" maxlength="2000" rows="2">{{ title }}</textarea></label>
+<div class="initial-milestone-fields">
+<label class="field"><span>Completion period / year</span><select name="milestone_period"><option value="">Select period</option>{% for p in periods|reverse %}<option value="{{ p._id }}" {% if period==p._id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+<label class="field"><span>Owner email (optional)</span><input type="email" name="milestone_owner" value="{{ owner }}" list="milestone-owners" placeholder="Select or enter email"></label>
+<label class="field"><span>Status</span><select name="milestone_status">{% for option in milestone_statuses %}<option {% if status==option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
+</div><button type="button" class="secondary" data-remove-initial>Remove milestone</button></fieldset>
+{% endmacro %}
+<section class="form-section initial-milestones" data-initial-milestones><h2>Milestones</h2><p>Add milestones now, or leave blank and add them later. Each milestone needs an output and a completion period.</p>
+<datalist id="milestone-owners">{% for p in people %}<option value="{{ p.email }}">{{ p.name }}</option>{% endfor %}</datalist>
+<div data-initial-rows>{% set titles=request.form.getlist('milestone_title') %}{% if titles %}{% for title in titles %}{{ milestone_row(title,request.form.getlist('milestone_period')[loop.index0]|default(''),request.form.getlist('milestone_owner')[loop.index0]|default(''),request.form.getlist('milestone_status')[loop.index0]|default('Not Started')) }}{% endfor %}{% else %}{{ milestone_row() }}{% endif %}</div>
+<template data-initial-template>{{ milestone_row() }}</template><button type="button" class="secondary" data-add-initial>Add another milestone</button></section>

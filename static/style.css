@@ -1110,3 +1110,5 @@ summary {
 .plan-timeline{min-width:0}
 
 @media(max-width:900px){.plan-detail-grid{grid-template-columns:1fr}}
+
+.source-summary{grid-column:1/-1;padding:14px 18px;background:#f0f7f5;border:1px solid #d3e4dd;border-radius:10px;font-size:.88rem;align-self:start}.source-summary p{margin:0 0 10px}.source-summary summary{cursor:pointer;font-weight:650}.source-summary details>p{margin-top:12px}.source-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}.source-summary dd{margin:4px 0}.source-summary dt{font-size:.8rem;color:#52686b}.initial-milestones{grid-column:1/-1}.initial-milestones>p{margin:0}.initial-milestones fieldset{margin:0 0 14px}.initial-milestone-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:14px 0}.initial-milestones textarea{min-height:75px}.initial-milestones>button{align-self:start}@media(max-width:700px){.initial-milestone-fields{grid-template-columns:1fr}}

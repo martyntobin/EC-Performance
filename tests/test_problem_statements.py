@@ -87,3 +87,52 @@ def test_problem_status_and_area_filters(env):
     assert change('Hold',4).status_code==409
     csv=get(c,listing+'/export?wsm_area=Ops+Plan').data
     assert b'Improve dispatch' in csv and b'Fleet issue' not in csv
+
+
+def test_initial_milestones_validate_and_convert(env,monkeypatch):
+    app,db=env;c=owner(app)
+    problem=create(c,db,'opportunity',**DATA)
+    url='/planning/problem/'+problem['_id']+'/create-plan'
+    form={'title':'Plan with milestones',**MEMBERSHIP,'source_revision':problem['revision'],
+          'milestone_title':['Review dispatch','Deliver change'],
+          'milestone_period':['2027-P12','2027-P13'],
+          'milestone_owner':['',''], 'milestone_status':['Not Started','Complete']}
+    bad=post(c,url,{**form,'milestone_period':['invalid','2027-P13']})
+    assert bad.status_code==400 and b'Review dispatch' in bad.data
+    assert db.planning_records.count_documents({'kind':'plan'})==0
+    assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Open'
+    original=db.planning_records.update_one
+    def fail_second(query,update,*args,**kwargs):
+        if query.get('_id','').endswith('-initial-1') and '$setOnInsert' in update:
+            raise AutoReconnect('simulated child failure')
+        return original(query,update,*args,**kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(db.planning_records,'update_one',fail_second)
+        assert post(c,url,form).status_code==503
+    assert db.planning_records.count_documents({'kind':'milestone'})==1
+    assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Open'
+    result=post(c,url,form)
+    assert result.status_code==303
+    plan=db.planning_records.find_one({'kind':'plan'})
+    children=list(db.planning_records.find({'kind':'milestone'}))
+    assert len(children)==2 and all(m['plan_id']==plan['_id'] for m in children)
+    assert all(m['org_id']==plan['org_id'] for m in children)
+    assert '_initial_milestones' not in plan
+    assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Closed'
+    assert post(c,url,form,form='/planning/plan/new').status_code==303
+    assert db.planning_records.count_documents({'kind':'milestone'})==2
+
+
+def test_standalone_plan_initial_milestones_and_duplicate_submit(env):
+    import re
+    app,db=env;c=owner(app)
+    page=get(c,'/planning/plan/new')
+    token=re.search(rb'name="creation_token" value="([^"]+)"',page.data)[1].decode()
+    form={'title':'New plan',**MEMBERSHIP,'creation_token':token,
+          'milestone_title':['First output'],'milestone_period':['2027-P13'],
+          'milestone_owner':[''],'milestone_status':['Not Started']}
+    assert post(c,'/planning/plan/new',form).status_code==303
+    assert post(c,'/planning/plan/new',form).status_code==303
+    assert db.planning_records.count_documents({'kind':'plan'})==1
+    assert db.planning_records.count_documents({'kind':'milestone'})==1
+    assert post(c,'/planning/plan/new',{**form,'creation_token':'forged'}).status_code==400

@@ -11,8 +11,9 @@ from urllib.parse import urlsplit, urlencode
 from zoneinfo import ZoneInfo
 
 from bson import ObjectId
-from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template
+from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template, current_app
 from pymongo import ReturnDocument
+from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
@@ -368,10 +369,48 @@ def register_planning(app, db, hierarchy, protected, page):
             value.update(membership or hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id')))
         return value
 
+    def plan_creation_token():
+        signer = URLSafeSerializer(current_app.secret_key, salt='new-plan')
+        return request.form.get('creation_token') or signer.dumps({'id':uuid.uuid4().hex,'user':str(g.user['_id'])})
+
+    def initial_milestones(plan, form):
+        titles = form.getlist('milestone_title')
+        if len(titles) > 20: raise ValueError('Add up to 20 milestones when creating a plan.')
+        rows = []
+        for i, title in enumerate(titles):
+            def field(key):
+                entries = form.getlist('milestone_' + key)
+                return entries[i].strip() if i < len(entries) else ''
+            title = title.strip()
+            period, contact = field('period'), field('owner')
+            if not title and not period and not contact: continue
+            if not title or len(title)>2000: raise ValueError('Each milestone needs a title of up to 2,000 characters.')
+            if not periods.find_one({'_id':period}): raise ValueError('Select a completion period for each milestone.')
+            status = field('status') or 'Not Started'
+            if status not in MILESTONE_STATUSES: raise ValueError('Select a valid milestone status.')
+            value = {'title':title,'description':'','plan_id':plan['_id'],'period_id':period,'status':status,
+                     'external_owner':'',**assignments.resolve({'owner_contact':contact},'owner_id'),
+                     **{key:plan[key] for key in ('org_id','org','function_id','function','subfunction_id','subfunction')}}
+            rows.append({'_id':plan['_id']+'-initial-'+str(i),'kind':'milestone',**value,'revision':1,
+                'archived':False,'created':stamp(),'updated':stamp(),'created_by':str(g.user['_id']),
+                'history':[event('Created with plan',after=value)],'comments':[],
+                'assignment_events':assignments.events(value,None,g.user)})
+        return rows
+
+    def persist_new_plan(plan):
+        # Retain prepared children until every insert succeeds; deterministic IDs make retries safe.
+        records.update_one({'_id':plan['_id']},{'$setOnInsert':plan},upsert=True)
+        saved = records.find_one({'_id':plan['_id']})
+        for child in saved.get('_initial_milestones',[]):
+            records.update_one({'_id':child['_id']},{'$setOnInsert':child},upsert=True)
+            assignments.queue_record(child['_id'])
+        records.update_one({'_id':plan['_id']},{'$unset':{'_initial_milestones':''}})
+        assignments.queue_record(plan['_id'])
+
     def form_page(kind, record=None, error=None):
         data = request.form if request.method == 'POST' else record or {'raised_by':g.user['name'], 'date_raised':today().isoformat(), 'plan_id': request.args.get('plan_id', ''), **(hierarchy.profile(g.user) or {})}
         return render('form', title=('Edit ' if record else 'New ') + ('problem statement' if kind=='opportunity' else kind), kind=kind, record=record, values=data,
-                      plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error)
+                      plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error, creation_token=plan_creation_token() if kind=='plan' and not record else '')
 
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
     @editor
@@ -386,8 +425,20 @@ def register_planning(app, db, hierarchy, protected, page):
                 record = {'_id': uuid.uuid4().hex, 'kind': kind, **value, 'revision': 1, 'archived': False,
                           'created': stamp(), 'updated': stamp(), 'created_by': str(g.user['_id']),
                           'history': [event('Created', after=value)], 'comments': [], 'assignment_events': assignments.events(value, None, g.user)}
-                records.insert_one(record)
-                assignments.queue_record(record['_id'])
+                if kind == 'plan':
+                    token = request.form.get('creation_token')
+                    if token:
+                        try:
+                            identity = URLSafeSerializer(current_app.secret_key,salt='new-plan').loads(token)
+                            if identity['user'] != str(g.user['_id']): abort(400)
+                            record['_id'] = identity['id']
+                        except (BadSignature, KeyError):
+                            abort(400)
+                    record['_initial_milestones'] = initial_milestones(record,request.form)
+                    persist_new_plan(record)
+                else:
+                    records.insert_one(record)
+                    assignments.queue_record(record['_id'])
                 flash(('Problem statement' if kind=='opportunity' else kind.capitalize()) + ' created.')
                 return redirect(url_for('planning.detail', rid=record['_id']), 303)
             except (ValueError, HierarchyError) as exc:
@@ -440,12 +491,13 @@ def register_planning(app, db, hierarchy, protected, page):
                                'created':stamp(),'updated':stamp(),'created_by':str(g.user['_id']),
                                'history':[event('Created from problem statement',after={'source_problem_id':rid})],
                                'comments':[], 'assignment_events':assignments.events(value,None,g.user)}
+                    pending['_initial_milestones'] = initial_milestones(pending,request.form)
                     if not records.update_one({'_id':rid,'revision':revision,'archived':False,
                         'conversion_pending':{'$exists':False},'plan_id':{'$in':[None,'']}},
                         {'$set':{'conversion_pending':pending},'$inc':{'revision':1}}).matched_count:
                         abort(409)
                 # Deterministic ID and insert-only upsert make retries safe, including after a worker interruption.
-                records.update_one({'_id':pending['_id']},{'$setOnInsert':pending},upsert=True)
+                persist_new_plan(pending)
                 records.update_one({'_id':rid,'conversion_pending._id':pending['_id']},
                     {'$set':{'plan_id':pending['_id'],'status':'Closed','updated':stamp()},
                      '$unset':{'conversion_pending':''},'$inc':{'revision':1},

@@ -219,3 +219,21 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
     }
   });
 }
+
+document.querySelectorAll('[data-initial-milestones]').forEach(section => {
+  const rows = section.querySelector('[data-initial-rows]');
+  const add = section.querySelector('[data-add-initial]');
+  const refresh = () => { add.disabled = rows.children.length >= 20; };
+  add.addEventListener('click', () => {
+    if (rows.children.length >= 20) return;
+    rows.append(section.querySelector('template').content.cloneNode(true));
+    rows.lastElementChild.querySelector('textarea').focus();
+    refresh();
+  });
+  rows.addEventListener('click', event => {
+    if (!event.target.closest('[data-remove-initial]')) return;
+    event.target.closest('[data-initial-milestone]').remove();
+    refresh();
+  });
+  refresh();
+});
