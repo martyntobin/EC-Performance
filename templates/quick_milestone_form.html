@@ -1,0 +1,9 @@
+<div class="quick-view" data-quick-title="{{ title }}">
+<p class="quick-context">{{ plan.title }} · {{ plan.org }} / {{ plan.function }} / {{ plan.subfunction }}</p>
+<p class="muted">This milestone will be linked to this plan. Saving returns you to its milestones.</p>
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ form_url }}" class="stack" data-quick-save>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% include 'milestone_fields.html' %}
+<p data-save-error role="alert" hidden></p><div class="form-actions"><button class="primary" type="submit">{{ 'Save changes' if milestone else 'Save milestone' }}</button><a data-quick-view data-quick-cancel href="{{ back_url }}">Cancel</a></div>
+</form></div>

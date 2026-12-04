@@ -262,9 +262,9 @@ def register_planning(app, db, hierarchy, protected, page):
         return value
 
     def payload(kind, form, old=None):
-        value = {'title': text(form, 'title', 'Title', True, 200)}
+        value = {'title': text(form, 'title', 'Milestone' if kind == 'milestone' else 'Title', True, 2000 if kind == 'milestone' else 200)}
         for key, label in TEXT_FIELDS[kind]:
-            value[key] = text(form, key, label, required=kind == 'opportunity' and key in ('problem', 'proposal'))
+            value[key] = old.get(key, '') if old and kind == 'milestone' and key not in form else text(form, key, label, required=kind == 'opportunity' and key in ('problem', 'proposal'))
         if kind == 'plan':
             value.update(hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id')))
             value['sketch_url'] = clean_url(value['sketch_url'])
@@ -282,7 +282,7 @@ def register_planning(app, db, hierarchy, protected, page):
             value['plan_id'] = plan_id
             if kind != 'opportunity':
                 value['owner_id'] = owner_value(form, 'owner_id')
-                value['external_owner'] = text(form, 'external_owner', 'External owner', maximum=150) if not value['owner_id'] else ''
+                value['external_owner'] = (old.get('external_owner', '') if old and kind == 'milestone' and 'external_owner' not in form else text(form, 'external_owner', 'External owner', maximum=150)) if not value['owner_id'] else ''
             if kind == 'milestone':
                 value['period_id'] = form.get('period_id', '')
                 if not periods.find_one({'_id': value['period_id']}):
@@ -380,6 +380,86 @@ def register_planning(app, db, hierarchy, protected, page):
         linked = [decorate(r) for r in records.find({'plan_id': rid, 'archived': False}).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent)
+
+    @bp.route('/planning/record/<rid>/quick-add-milestone', methods=['GET', 'POST'])
+    @editor
+    def quick_add_milestone(rid):
+        plan = get_record(rid, 'plan')
+        if plan['archived']:
+            abort(409)
+        back_args = {}
+        try:
+            for key, low, high in [('period', 1, 13), ('year', 2000, 2100)]:
+                if request.args.get(key):
+                    back_args[key] = number(request.args[key], low, high)
+        except ValueError:
+            abort(400)
+        back_url = url_for('planning.quick', rid=rid, section='milestone', **back_args)
+        error = None
+        if request.method == 'POST':
+            try:
+                form = request.form.copy()
+                form['plan_id'] = rid  # Parent is fixed by the authorised route, never a posted value.
+                value = payload('milestone', form)
+                records.insert_one({'_id': uuid.uuid4().hex, 'kind': 'milestone', **value,
+                    'revision': 1, 'archived': False, 'created': stamp(), 'updated': stamp(),
+                    'created_by': str(g.user['_id']), 'history': [event('Created', after=value)], 'comments': []})
+                if request.args.get('fragment') == '1':
+                    return {'saved': True, 'return_url': back_url}
+                flash('Milestone created.')
+                return redirect(back_url, 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        kwargs = dict(title='Add milestone · ' + plan['title'], plan=plan, back_url=back_url,
+                      form_url=url_for('planning.quick_add_milestone', rid=rid, **back_args), error=error, milestone=None, values=request.form)
+        if request.args.get('fragment') == '1':
+            return render_template('quick_milestone_form.html', **context(**kwargs)), 400 if error else 200
+        return render('quick_add_milestone', **kwargs), 400 if error else 200
+
+    @bp.route('/planning/record/<rid>/quick-edit-milestone', methods=['GET', 'POST'])
+    @editor
+    def quick_edit_milestone(rid):
+        old = get_record(rid, 'milestone')
+        plan = get_record(old['plan_id'], 'plan')
+        if old['archived'] or plan['archived']:
+            abort(409)
+        back_args = {}
+        try:
+            for key, low, high in [('period', 1, 13), ('year', 2000, 2100)]:
+                if request.args.get(key):
+                    back_args[key] = number(request.args[key], low, high)
+        except ValueError:
+            abort(400)
+        back_url = url_for('planning.quick', rid=plan['_id'], section='milestone', **back_args)
+        error = None
+        if request.method == 'POST':
+            try:
+                form = request.form.copy()
+                form['plan_id'] = plan['_id']
+                value = payload('milestone', form, old)
+                note = text(form, 'comment', 'Update note')
+                if value['status'] != old['status'] and not note:
+                    raise ValueError('Explain the status change in the update note.')
+                revision = number(form.get('revision'), 1, 2147483647)
+                before = {k: old.get(k) for k in value if value[k] != old.get(k)}
+                after = {k: value[k] for k in before}
+                pushes = {'history': event('Updated', before, after, note)}
+                if note:
+                    pushes['comments'] = {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}
+                if not records.update_one({'_id': rid, 'revision': revision, 'archived': False},
+                    {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
+                    raise ValueError('This milestone has changed since you opened it. Cancel and reopen it before saving; your entries are shown below.')
+                if request.args.get('fragment') == '1':
+                    return {'saved': True, 'return_url': back_url}
+                return redirect(back_url, 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        kwargs = dict(title='Edit milestone · ' + plan['title'], plan=plan, milestone=old,
+                      values=request.form if request.method == 'POST' else old, back_url=back_url,
+                      form_url=url_for('planning.quick_edit_milestone', rid=rid, **back_args), error=error)
+        if request.args.get('fragment') == '1':
+            return render_template('quick_milestone_form.html', **context(**kwargs)), 400 if error else 200
+        return render('quick_add_milestone', **kwargs), 400 if error else 200
 
     @bp.get('/planning/record/<rid>/quick/<section>')
     @protected

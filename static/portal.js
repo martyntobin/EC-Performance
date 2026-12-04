@@ -1,3 +1,18 @@
+function initialiseMilestoneNotes(root) {
+  root.querySelectorAll('[data-original-status]').forEach(select => {
+    const note = select.form.querySelector('[data-status-note]');
+    if (!note) return;
+    const input = note.querySelector('textarea');
+    function refresh() {
+      const changed = select.value !== select.dataset.originalStatus;
+      note.hidden = !changed && !input.value;
+      input.required = changed;
+    }
+    select.addEventListener('change', refresh);
+    refresh();
+  });
+}
+initialiseMilestoneNotes(document);
 "use strict";
 document.querySelectorAll("[data-peek]").forEach(button => button.addEventListener("click", () => {
   const field = document.getElementById("f-" + button.dataset.peek);
@@ -63,7 +78,9 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
   const quickHeading = document.getElementById('quick-view-heading');
   let quickRequest;
   let quickOpener;
-  async function openQuickView(href, opener) {
+  let quickSaving = false;
+  let quickListScroll = 0;
+  async function openQuickView(href, opener, restoreScroll = false) {
     const url = new URL(href, location.href);
     if (url.origin !== location.origin) return;
     if (!quickDialog.open) {
@@ -86,7 +103,8 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
       if (controller.signal.aborted) return;
       quickHeading.textContent = content.dataset.quickTitle;
       quickBody.replaceChildren(content);
-      quickBody.scrollTop = 0;
+      initialiseMilestoneNotes(quickBody);
+      quickBody.scrollTop = restoreScroll ? quickListScroll : 0;
     } catch (error) {
       if (error.name === 'AbortError') return;
       quickHeading.textContent = 'Quick view unavailable';
@@ -105,9 +123,56 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
     const link = event.target.closest('a[data-quick-view]');
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    openQuickView(link.href, link);
+    if (quickSaving) return;
+    if (link.hasAttribute('data-quick-create')) quickListScroll = quickBody.scrollTop;
+    openQuickView(link.href, link, link.hasAttribute('data-quick-cancel'));
   });
-  quickDialog.addEventListener('submit', event => {
+  quickDialog.addEventListener('submit', async event => {
+    const saveForm = event.target.closest('[data-quick-save]');
+    if (saveForm) {
+      event.preventDefault();
+      if (quickSaving) return;
+      quickSaving = true;
+      const submit = saveForm.querySelector('button[type="submit"]');
+      const close = quickDialog.querySelector('[data-quick-close]');
+      submit.disabled = true;
+      close.disabled = true;
+      const submitLabel = submit.textContent;
+      submit.textContent = 'Saving…';
+      const error = saveForm.querySelector('[data-save-error]');
+      error.hidden = true;
+      try {
+        const url = new URL(saveForm.action);
+        url.searchParams.set('fragment', '1');
+        const response = await fetch(url, {method: 'POST', body: new FormData(saveForm), credentials: 'same-origin'});
+        if (response.redirected) throw new Error('Your session may have expired. Your entries are still shown; open the system in another tab to sign in before retrying.');
+        if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+          const result = await response.json();
+          await openQuickView(result.return_url, undefined, true);
+          const notice = document.createElement('p');
+          notice.className = 'notice';
+          notice.setAttribute('role', 'status');
+          notice.textContent = 'Milestone saved. Existing period and year filters still apply.';
+          quickBody.prepend(notice);
+        } else if (response.status === 400) {
+          const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+          const content = doc.querySelector('.quick-view');
+          if (!content) throw new Error('The form has expired. Your entries are still shown; cancel and reopen the form to refresh it.');
+          quickBody.replaceChildren(content);
+      initialiseMilestoneNotes(quickBody);
+          quickBody.scrollTop = 0;
+        } else throw new Error('Saving could not be confirmed. Your entries are still shown. Check the milestone list before retrying to avoid a duplicate.');
+      } catch (failure) {
+        error.textContent = failure.message || 'Saving could not be confirmed. Check the milestone list before retrying.';
+        error.hidden = false;
+      } finally {
+        quickSaving = false;
+        submit.disabled = false;
+        close.disabled = false;
+        submit.textContent = submitLabel;
+      }
+      return;
+    }
     const form = event.target.closest('[data-quick-filter]');
     if (!form) return;
     event.preventDefault();
@@ -115,9 +180,10 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
     new FormData(form).forEach((value, key) => { if (value) url.searchParams.set(key, value); });
     openQuickView(url.href);
   });
-  quickDialog.querySelector('[data-quick-close]').addEventListener('click', () => quickDialog.close());
+  quickDialog.querySelector('[data-quick-close]').addEventListener('click', () => { if (!quickSaving) quickDialog.close(); });
+  quickDialog.addEventListener('cancel', event => { if (quickSaving) event.preventDefault(); });
   quickDialog.addEventListener('click', event => {
-    if (event.target === quickDialog) {
+    if (event.target === quickDialog && !quickSaving) {
       const rect = quickDialog.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) quickDialog.close();
     }

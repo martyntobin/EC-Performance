@@ -186,3 +186,40 @@ def test_plan_quick_views_are_scoped_and_permission_checked(env):
     assert b'Visible milestone' in html and b'>Update</a>' not in html and b'Add milestone' not in html
     assert get(member,'/planning/record/'+m['_id']+'/quick/details?fragment=1').status_code==200
     assert get(member,'/planning/record/'+m['_id']+'/quick/milestone').status_code==404
+
+
+def test_popup_milestone_creation_validation_and_parent(env):
+    app,db=env;c=owner(app)
+    plan=create(c,db,'plan')
+    path='/planning/record/'+plan['_id']+'/quick-add-milestone?fragment=1&period=9&year=2027'
+    assert get(c,path).status_code==200
+    bad=post(c,path,{'title':'Keep my title','period_id':'bad','status':'Not Started'})
+    assert bad.status_code==400 and b'Keep my title' in bad.data and b'data-quick-save' in bad.data
+    result=post(c,path,{'title':'Popup milestone','period_id':'2027-P09','status':'Not Started','plan_id':'forged'})
+    assert result.status_code==200 and result.json['saved']
+    milestone=db.planning_records.find_one({'title':'Popup milestone'})
+    assert milestone['plan_id']==plan['_id'] and milestone['function_id']=='test-fn'
+    assert 'period=9' in result.json['return_url'] and 'year=2027' in result.json['return_url']
+    member,user=request_member(app,db);activate(member,issue(c,user['_id']))
+    db.users.update_one({'_id':user['_id']},{'$set':{'role':'viewer'}})
+    assert get(member,path).status_code==403
+    db.planning_records.update_one({'_id':plan['_id']},{'$set':{'archived':True}})
+    assert get(c,path).status_code==409
+
+
+def test_simplified_milestone_edit_keeps_details_and_audit(env):
+    app,db=env;c=owner(app)
+    p=create(c,db,'plan')
+    m=create(c,db,'milestone',plan_id=p['_id'],description='Retain historical detail',period_id='2027-P13',status='Not Started')
+    path='/planning/record/'+m['_id']+'/quick-edit-milestone?fragment=1'
+    form=get(c,path)
+    assert form.status_code==200 and b'name="description"' not in form.data and b'name="org_id"' not in form.data
+    data={'title':'Updated milestone','period_id':'2027-P13','status':'Complete','revision':1}
+    assert post(c,path,data).status_code==400
+    response=post(c,path,{**data,'comment':'Delivered'})
+    assert response.status_code==200 and response.json['saved']
+    saved=db.planning_records.find_one({'_id':m['_id']})
+    assert saved['description']=='Retain historical detail' and saved['comments'][-1]['body']=='Delivered'
+    assert post(c,path,{**data,'comment':'Stale write'}).status_code==400
+    html=get(c,'/planning/record/'+m['_id']+'/edit').data
+    assert b'name="org_id"' not in html and b'name="external_owner"' not in html
