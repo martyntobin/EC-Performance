@@ -12,14 +12,15 @@ def test_timeline_period_boundaries_and_missing_calendar():
              {'_id':'a','kind':'action','title':'Action','due_date':'2026-04-01','status':'Closed','rag':'Green'},
              {'_id':'missing','kind':'milestone','title':'Unknown period','period_id':'unknown','status':'Not Started'}]
     chart=build_timeline({'_id':'p','rag':'Red'},records,periods,date(2026,4,1))
-    assert [y['label'] for y in chart['years']]==['2025/26','2026/27']
+    assert [y['label'] for y in chart['years']]==['2026/27']
     assert len(chart['rows'])==4 and len(chart['undated'])==1
     action=next(r for r in chart['rows'] if r['kind']=='action')
     milestone=next(r for r in chart['rows'] if r['kind']=='milestone')
-    assert action['x']==milestone['x']==chart['periods'][1]['x']==chart['today_x']
+    assert action['x']==milestone['x']==chart['periods'][0]['x']==chart['today_x']
     assert action['width'] < milestone['width'] and milestone['done']
     assert chart['rows'][0]['start']==date(2026,3,15)
-    assert not chart['calendar_gap']
+    assert chart['calendar_gap']  # Fixture supplies only P01, not the full year.
+    assert chart['rows'][0]['x'] == chart['left']
     chart=build_timeline({'_id':'p'},records,[],date(2026,4,1))
     assert chart['calendar_gap'] and len(chart['undated'])==2
     assert not build_timeline({'_id':'p'},[],periods,date(2026,4,1))['rows']
@@ -51,3 +52,18 @@ def test_plan_chart_and_comment_popup(env):
     assert b'name="body"' not in get(member,popup).data
     assert post(member,url+'/comment?fragment=1',{'revision':2,'body':'Denied'},url).status_code==403
     assert b'Updates and comments' in get(c,'/planning/record/'+r['_id']).data
+
+
+def test_late_milestone_keeps_p01_baseline():
+    periods = [
+        {'_id':'p01','name':'2026/27 P01','year':2027,'number':1,'start':'2026-04-01','end':'2026-04-28'},
+        {'_id':'p11','name':'2026/27 P11','year':2027,'number':11,'start':'2027-01-10','end':'2027-02-06'},
+    ]
+    chart = build_timeline({'_id':'p'}, [
+        {'_id':'m','kind':'milestone','title':'Delivery','period_id':'p11','status':'Not Started'}
+    ], periods, date(2026,12,4))
+    assert chart['periods'][0]['number'] == 1
+    assert chart['periods'][0]['x'] == chart['left']
+    assert chart['rows'][1]['x'] > chart['left'] + chart['plot'] * .75
+    assert chart['rows'][1]['width'] < chart['plot'] * .1
+    assert chart['today_x'] is not None

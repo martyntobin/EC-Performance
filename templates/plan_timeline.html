@@ -1,11 +1,11 @@
-<section class="work-card plan-timeline"><div class="timeline-heading"><div><h2>Plan timeline</h2><p class="muted">Rail periods and financial years · current record status</p></div><a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section='notes') }}">Comments ({{ record.comments|length }})</a></div>
-<p class="muted">The plan span is derived from its linked records. Milestones occupy their completion period, risks show their start–end dates, and diamonds mark action due dates.</p>
+<section class="work-card plan-timeline"><div class="timeline-heading"><div><h2>Plan timeline</h2><p class="muted">From 2026/27 P01 · rail periods and financial years</p></div><a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section='notes') }}">Comments ({{ record.comments|length }})</a></div>
+
 {% if plan_timeline.rows %}
 <div class="timeline-legend"><span>▬ Plan / risk</span><span>▰ Milestone period</span><span>◆ Action due</span><span>Dashed = complete / closed</span><span>Vertical line = today</span></div>
 <div class="rail-chart-scroll" tabindex="0" role="region" aria-label="Plan timeline; scroll horizontally to view all rail periods">
 <svg class="rail-chart" xmlns="http://www.w3.org/2000/svg" width="{{ plan_timeline.width }}" height="{{ plan_timeline.height }}" viewBox="0 0 {{ plan_timeline.width }} {{ plan_timeline.height }}" role="group" aria-labelledby="rail-chart-title rail-chart-description">
 <title id="rail-chart-title">{{ record.title }} — plan timeline</title><desc id="rail-chart-description">Dates are positioned proportionally within configured rail periods. Each linked record can be opened. Completed and closed records have dashed outlines.</desc>
-<defs><clipPath id="timeline-label-clip"><rect x="0" y="80" width="260" height="{{ plan_timeline.height }}"/></clipPath></defs>
+<defs><clipPath id="timeline-label-clip"><rect x="0" y="80" width="210" height="{{ plan_timeline.height }}"/></clipPath></defs>
 <text x="12" y="28" class="chart-heading">Plan and linked work</text>
 {% for year in plan_timeline.years %}<rect x="{{ year.x }}" y="4" width="{{ year.width }}" height="32" class="chart-year"/><text x="{{ year.x + year.width/2 }}" y="26" text-anchor="middle" class="chart-heading">{{ year.label }}</text>{% endfor %}
 {% for p in plan_timeline.periods %}<rect x="{{ p.x }}" y="38" width="{{ p.width }}" height="{{ plan_timeline.height-42 }}" class="chart-period {{ 'chart-alternate' if loop.index is even else '' }}"/><text x="{{ p.x + p.width/2 }}" y="59" text-anchor="middle" class="chart-period-label"><title>{{ p.name }} · {{ p.start }} – {{ p.end }}</title>P{{ '%02d'|format(p.number) }}</text>{% endfor %}
@@ -13,7 +13,8 @@
 {% for row in plan_timeline.rows %}
 <a href="{{ url_for('planning.quick',rid=record._id,section='milestone') if row.kind=='plan' else url_for('planning.quick',rid=row._id,section='details') }}" data-quick-view aria-label="{{ row.accessible }}"><title>{{ row.accessible }}</title>
 <text x="12" y="{{ row.y }}" class="chart-record-title" clip-path="url(#timeline-label-clip)">{{ row.short_title }}</text><text x="12" y="{{ row.y+19 }}" class="chart-record-status" clip-path="url(#timeline-label-clip)">{{ row.kind|capitalize }} · {{ row.status }} · {{ row.rag or 'Not scored' }}</text>
-{% if row.kind=='action' %}<polygon points="{{ row.point_x }},{{ row.y-12 }} {{ row.point_x+9 }},{{ row.y }} {{ row.point_x }},{{ row.y+12 }} {{ row.point_x-9 }},{{ row.y }}" class="chart-mark chart-{{ (row.rag or 'unscored')|lower }} {{ 'chart-done' if row.done else '' }}"/>
+{% if row.before_baseline %}<text x="{{ plan_timeline.left + 8 }}" y="{{ row.y }}" class="chart-record-status">Before 2026/27 P01</text>
+{% elif row.kind=='action' %}<polygon points="{{ row.point_x }},{{ row.y-12 }} {{ row.point_x+9 }},{{ row.y }} {{ row.point_x }},{{ row.y+12 }} {{ row.point_x-9 }},{{ row.y }}" class="chart-mark chart-{{ (row.rag or 'unscored')|lower }} {{ 'chart-done' if row.done else '' }}"/>
 {% else %}<rect x="{{ row.x }}" y="{{ row.y-10 }}" width="{{ row.width }}" height="20" rx="{{ 3 if row.kind=='milestone' else 9 }}" class="chart-mark chart-{{ (row.rag or 'unscored')|lower }} {{ 'chart-done' if row.done else '' }}"/>{% endif %}
 </a>{% endfor %}
 </svg></div>

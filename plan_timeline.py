@@ -28,14 +28,16 @@ def build_timeline(plan, records, periods, today):
                      'done': record.get('status') in ('Complete', 'Closed')})
     if not rows:
         return {'rows': [], 'undated': undated}
-    first = min(r['start'] for r in rows)
-    last = max(r['end'] for r in rows)
+    # Keep the rail-year baseline stable even when only a late milestone exists.
+    baseline = next((p for p in calendar if p['year'] == 2027 and p['number'] == 1), None)
+    first = date.fromisoformat(baseline['start']) if baseline else date(2026, 4, 1)
+    last = max(date(2027, 3, 31), max(r['end'] for r in rows))
     included = [p for p in calendar if p['start'] <= last.isoformat() and p['end'] >= first.isoformat()]
     if included:
         first = min(first, date.fromisoformat(included[0]['start']))
         last = max(last, date.fromisoformat(included[-1]['end']))
     days = (last - first).days + 1
-    left, plot = 270, max(760, len(included) * 66)
+    left, plot = 220, max(650, len(included) * 50)
     def x(day):
         return round(left + (day - first).days / days * plot, 2)
     def span(start, end):
@@ -55,10 +57,11 @@ def build_timeline(plan, records, periods, today):
     summary['date_label'] = f"{summary['start'].isoformat()} to {summary['end'].isoformat()}"
     rows.insert(0, summary)
     for i, row in enumerate(rows):
-        row.update(span(row['start'], row['end'] + timedelta(days=1)))
+        row['before_baseline'] = row['end'] < first
+        row.update(span(max(first, row['start']), max(first, row['end'] + timedelta(days=1))))
         row['y'] = 102 + i * 58
         row['point_x'] = round(row['x'] + row['width']/2, 2)
-        row['short_title'] = row['title'] if len(row['title']) <= 32 else row['title'][:29] + '…'
+        row['short_title'] = row['title'] if len(row['title']) <= 26 else row['title'][:23] + '…'
         row['accessible'] = f"{row['kind'].capitalize()}: {row['title']}. {row['date_label']}. {row['status']}. {row.get('rag') or 'Not scored'}."
     return {'rows': rows, 'periods': bands, 'years': years, 'undated': undated,
             'width': left + plot + 20, 'height': 114 + len(rows)*58, 'left': left, 'plot': plot,

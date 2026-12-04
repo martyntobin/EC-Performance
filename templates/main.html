@@ -48,16 +48,16 @@
         <meta name="theme-color" content="#132b3c">
         <meta name="description"
               content="Account access for East Coast performance planning.">
-        <title>{{ pagetitles.get(view,'Account access') }} · East Coast Performance Planning</title>
-        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-timeline2') }}">
-        <script src="{{ url_for('static',filename='portal.js',v='20261204-timeline2') }}" defer></script>
+        <title>{{ pagetitles.get(view,'Account access') }} · Performance Planning Portal</title>
+        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-timeline3') }}">
+        <script src="{{ url_for('static',filename='portal.js',v='20261204-timeline3') }}" defer></script>
     </head>
     <body>
         <a class="skip" href="#content">Skip to content</a>
         <header>
             <div class="bar">
                 <a class="brand" href="{{ url_for('workspace') if g.user else '/' }}">
-<span>East Coast<small>Performance Planning System</small></span></a>
+<span>Performance Planning Portal</span></a>
                 <nav aria-label="Main navigation">{% if g.user %}<a href="{{ url_for('account') }}">My account</a><form class="inline" action="{{ url_for('logout') }}" method="post">{{ csrf() }}<button class="nav-button">Sign out</button></form>{% else %}<a class="help-nav" href="{{ url_for('help_page') }}">{{ icon("help") }} Access help</a>{% endif %}</nav></div></header>
             {% if g.user %}<nav class="app-nav" aria-label="Planning navigation"><a href="/workspace">Overview</a>{% for key,label in [('plan','Plans'),('risk','Risks'),('action','Actions'),('opportunity','Opportunities')] %}<a href="/planning/{{ key }}">{{ label }}</a>{% endfor %}<a href="/planning/reports">PBR reports</a>{% if g.user.role=='admin' %}<a href="/review">Approvals</a><a href="/settings">Settings</a>{% endif %}</nav>{% endif %}<main class="container" id="content">
                 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('workspace') if g.user else url_for('login') }}">East Coast</a>{{ icon("right") }}<a href="{{ url_for('workspace') if g.user else url_for('login') }}">{{ 'Account access' if not g.user else 'Planning workspace' }}</a>{% if view not in ["register","login","workspace"] %}{{ icon("right") }}<strong aria-current="page">{{ pagetitles[view] }}</strong>{% endif %}</nav>
@@ -218,7 +218,7 @@
         <footer>
             <div class="bar">
                 <div class="partners"><img class="partner-lner" src="{{ url_for('static',filename='lner-logo.png') }}" alt="LNER — London North Eastern Railway"><i aria-hidden="true"></i><img class="partner-nr" src="{{ url_for('static',filename='network-rail-logo.png') }}" alt="Network Rail"></div>
-                <span>East Coast Performance Planning System</span>
+                <span>Performance Planning Portal</span>
             </div>
         </footer>
     </body>
