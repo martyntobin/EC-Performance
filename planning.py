@@ -17,7 +17,7 @@ from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
 from audit_display import format_history
-from milestone_schedule import baseline, schedule_report, FIELDS as SCHEDULE_FIELDS
+from milestone_schedule import baseline, schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
@@ -199,6 +199,9 @@ def register_planning(app, db, hierarchy, protected, page):
 
         if r['kind'] == 'plan':
             ms = list(records.find({'kind': 'milestone', 'plan_id': r['_id'], 'archived': False}))
+            r.update(plan_completion(ms,list(periods.find())))
+            r['due_date'] = r['expected_completion_date']
+            r['expected_completion_display'] = date.fromisoformat(r['due_date']).strftime('%d %b %Y') if r['due_date'] else 'Not scheduled'
             r['rag'] = individual_plan(ms, pids if pids is not None else period_context()[2])
         elif r['kind'] == 'milestone':
             r.update(schedule_report(r,list(periods.find())))
@@ -724,7 +727,7 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(404)
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
         query = {**scope_query({} if kind == 'opportunity' else request.args), 'kind': kind}
-        fields += ['system_model_id', 'system_model_name', 'source_problem_id']
+        fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period']
         if kind=='milestone': fields += list(SCHEDULE_FIELDS)
         if kind == 'opportunity':
             for key in ('wsm_area','ldg_area','status'):

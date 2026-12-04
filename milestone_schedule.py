@@ -28,3 +28,12 @@ def schedule_report(record, periods):
         current_year=current.get('year'),current_period_number=current.get('number'),
         periods_moved=(index[record['period_id']]-index[original]) if original in index and record.get('period_id') in index else None,
         period_change_count=len(changes),latest_period_change_reason=changes[-1].get('message','') if changes else '')
+
+
+def plan_completion(milestones, periods):
+    pmap={p['_id']:p for p in periods}
+    scheduled=[pmap[m['period_id']] for m in milestones
+               if not m.get('archived',False) and m.get('period_id') in pmap]
+    latest=max(scheduled,key=lambda p:p['end']) if scheduled else None
+    return {'expected_completion_date':latest['end'] if latest else None,
+            'expected_completion_period':latest['name'] if latest else None}

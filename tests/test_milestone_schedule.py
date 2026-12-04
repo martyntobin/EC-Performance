@@ -43,3 +43,21 @@ def test_milestone_period_reason_and_plan_audit(env):
     page=get(c,'/planning/record/'+plan['_id']).data
     assert b'Testing not complete' in page and b'EAST COAST PERFORMANCE' not in page
     assert b'original_period_id' in get(c,'/planning/milestone/export').data
+
+
+def test_plan_completion_tracks_latest_nonarchived_milestone(env):
+    app,db=env;c=owner(app)
+    plan=create(c,db,'plan')
+    assert b'Not scheduled' in get(c,'/planning/plan').data
+    first=create(c,db,'milestone',plan_id=plan['_id'],period_id='2027-P12',status='Complete')
+    last=create(c,db,'milestone',plan_id=plan['_id'],period_id='2028-P01',status='Not Started')
+    end=db.planning_periods.find_one({'_id':'2028-P01'})['end']
+    row=next(r for r in reporting_data(db)['records'] if r['_id']==plan['_id'])
+    assert row['expected_completion_date']==end and row['due_date']==end
+    assert b'Expected completion date' in get(c,'/planning/plan').data
+    db.planning_records.update_one({'_id':last['_id']},{'$set':{'archived':True}})
+    row=next(r for r in reporting_data(db)['records'] if r['_id']==plan['_id'])
+    assert row['expected_completion_date']==db.planning_periods.find_one({'_id':'2027-P12'})['end']
+    db.planning_records.update_one({'_id':first['_id']},{'$set':{'period_id':'2027-P13'}})
+    row=next(r for r in reporting_data(db)['records'] if r['_id']==plan['_id'])
+    assert row['expected_completion_date']==db.planning_periods.find_one({'_id':'2027-P13'})['end']

@@ -1,4 +1,4 @@
-from milestone_schedule import schedule_report, FIELDS as SCHEDULE_FIELDS
+from milestone_schedule import schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 """Read-only Power BI feed. Only explicitly selected reporting fields leave the app."""
 import hashlib
 import hmac
@@ -9,7 +9,7 @@ from flask import Blueprint, Response, abort, g, jsonify, render_template, reque
 from scoring import DEFAULT_RULES, MILESTONE_RAG, OVERDUE, action_rag, individual_plan, overdue_milestone, risk_rag
 
 FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision', 'source_problem_id', 'wsm_area', 'ldg_area', 'source_organisation', 'raised_by', 'date_raised', 'right_time_impact', 't3_impact', 'cancellations_impact', 'customer_impact', 'reputation_impact', 'effort_score')
-FIELDS += SCHEDULE_FIELDS
+FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period')
 
 
 def reporting_data(db):
@@ -38,6 +38,8 @@ def reporting_data(db):
         for key in ('org','function','subfunction'):
             r[key] = units.get(r.get(key+'_id'),{}).get('name', r.get(key,''))
         if kind=='plan':
+            r.update(plan_completion([m for m in records if m['kind']=='milestone' and m.get('plan_id')==r['_id']],periods))
+            r['due_date']=r['expected_completion_date']
             r['rag'] = individual_plan([m for m in records if m['kind']=='milestone' and m.get('plan_id')==r['_id']],pids)
         elif kind=='milestone':
             r.update(schedule_report(r,periods))
