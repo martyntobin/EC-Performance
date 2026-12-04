@@ -200,9 +200,9 @@ header {
 }
 
 .layout {
-  display: grid;
-  grid-template-columns: minmax(0, .93fr) minmax(0, 1.07fr);
-  gap: 0;
+  display: block;
+  max-width: 640px;
+  margin: 0 auto;
   border: 1px solid #d8dee0;
   background: #fff;
   border-radius: 14px;
@@ -211,7 +211,7 @@ header {
 }
 
 .layout.wide {
-  display: block
+  max-width: none
 }
 
 .poster {
@@ -658,32 +658,18 @@ footer .bar {
   background: #c3cdd3
 }
 
-.lner {
-  font-family: Arial, sans-serif;
-  font-weight: 950;
-  font-style: italic;
-  letter-spacing: -.07em;
-  font-size: 1.45rem;
-  color: #bf2632
+.partners img {
+  display: block;
+  object-fit: contain;
+  height: auto
 }
 
-.nr {
-  font-family: Arial, sans-serif;
-  letter-spacing: -.055em;
-  font-weight: 800;
-  font-style: italic;
-  font-size: 1.25rem;
-  color: #213c65
+.partner-lner {
+  width: 112px
 }
 
-.nr:after {
-  content: '';
-  display: inline-block;
-  margin-left: 3px;
-  width: 12px;
-  height: 8px;
-  border-top: 3px solid #e57235;
-  transform: skewX(-35deg)
+.partner-nr {
+  width: 136px
 }
 
 .workspace-panel {
@@ -1044,12 +1030,12 @@ summary {
     gap: 10px
   }
 
-  .lner {
-    font-size: 1.23rem
+  .partner-lner {
+    width: 90px
   }
 
-  .nr {
-    font-size: 1rem
+  .partner-nr {
+    width: 112px
   }
 
   .account-sections,

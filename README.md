@@ -21,3 +21,12 @@ Open `/setup` using the setup key from the service's Environment settings, or us
 Use Python 3.12 or newer and MongoDB. Install `requirements.txt`. Export the connection URI, database name, a random session signing key, an initial setup key and an HTTPS public origin. Run `gunicorn 'app:create_app()'` behind HTTPS. The production cookie is HTTPS-only.
 
 Install `requirements-test.txt`, then run `python -m pytest`. By default tests use an isolated MongoDB test double. To exercise the same scenarios against real MongoDB, set `TEST_MONGODB_URI`. Each test creates and removes its own randomly named test database. Never point tests at a production service account.
+
+## Brand assets
+
+The train illustration is not displayed. Official logo files are served locally without alteration:
+
+- LNER: https://cdn.prgloo.com/web/LNER/LNER-Logo.png (linked from https://news.lner.co.uk/resources).
+- Network Rail: https://www.networkrailmediacentre.co.uk/Content/img/network-rail-logo.png (official media centre header asset).
+
+The names and logos remain the property of their respective organisations.

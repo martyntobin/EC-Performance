@@ -41,7 +41,6 @@
         <meta name="description"
               content="Account access for East Coast performance planning.">
         <title>{{ pagetitles.get(view,'Account access') }} · East Coast Performance Planning</title>
-        <link rel="icon" href="{{ url_for('static',filename='mark.svg') }}">
         <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
         <script src="{{ url_for('static',filename='portal.js') }}" defer></script>
     </head>
@@ -50,33 +49,12 @@
         <header>
             <div class="bar">
                 <a class="brand" href="{{ url_for('workspace') if g.user else '/' }}">
-                <img src="{{ url_for('static',filename='mark.svg') }}"
-                     alt=""
-                     width="43"
-                     height="43"><span>East Coast<small>Performance Planning System</small></span></a>
+<span>East Coast<small>Performance Planning System</small></span></a>
                 <nav aria-label="Main navigation">{% if g.user %}<a href="{{ url_for('account') }}">My account</a><form class="inline" action="{{ url_for('logout') }}" method="post">{{ csrf() }}<button class="nav-button">Sign out</button></form>{% else %}<a class="help-nav" href="{{ url_for('help_page') }}">{{ icon("help") }} Access help</a>{% endif %}</nav></div></header>
             <main class="container" id="content">
                 <div class="breadcrumb"><span>East Coast</span>{{ icon("right") }}<span>{{ 'Account access' if not g.user else 'Planning workspace' }}</span>{% if view not in ["register","login","workspace"] %}{{ icon("right") }}<strong>{{ pagetitles[view] }}</strong>{% endif %}</div>
                 {% set wide = view in ['review','account','workspace'] %}
                 <div class="layout {{ 'wide' if wide else '' }}">
-                    {% if not wide %}
-                        <aside class="poster"
-                               aria-label="Illustrated East Coast Main Line route from London to Edinburgh">
-                            <div class="art">
-                                <img src="{{ url_for('static',filename='east-coast.webp') }}"
-                                     alt="Railway poster illustration of an Azuma crossing a stone viaduct">
-                                <div class="poster-title">
-                                    <div class="poster-kicker"><i></i> LONDON – EDINBURGH</div>
-                                    <h2>
-                                        East Coast
-                                        <br>
-                                        Main Line<span>.</span>
-                                    </h2>
-                                </div>
-                            </div>
-                            <div class="route" aria-hidden="true"><div class="route-top"><span>{{ icon("rail") }} EAST COAST ROUTE</span><span>ECML</span></div><div class="stops">{% for code,name in [('KGX','London'),('YRK','York'),('NCL','Newcastle'),('EDB','Edinburgh')] %}<div class="stop"><i></i><b>{{ code }}</b><small>{{ name }}</small></div>{% endfor %}</div></div>
-                        </aside>
-                    {% endif %}
                     <section class="panel {{ 'workspace-panel' if wide else '' }}"
                              aria-labelledby="page-title">
                         {% if error %}<div role="alert"
@@ -224,7 +202,7 @@
         </main>
         <footer>
             <div class="bar">
-                <div class="partners"><b class="lner">LNER</b><i></i><b class="nr">Network Rail</b></div>
+                <div class="partners"><img class="partner-lner" src="{{ url_for('static',filename='lner-logo.png') }}" alt="LNER — London North Eastern Railway"><i aria-hidden="true"></i><img class="partner-nr" src="{{ url_for('static',filename='network-rail-logo.png') }}" alt="Network Rail"></div>
                 <span>East Coast Performance Planning System</span>
             </div>
         </footer>
