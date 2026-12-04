@@ -5,6 +5,22 @@ import uuid
 from pymongo.errors import DuplicateKeyError
 
 KINDS = ('organisation', 'function', 'subfunction')
+# National Rail operator directory and ORR operator/licence lists, checked 4 Dec 2026.
+# Includes operating brands so users can select the name they work under.
+OPERATORS = (
+    'Avanti West Coast', 'c2c', 'Caledonian Sleeper', 'Chiltern Railways',
+    'CrossCountry', 'East Midlands Railway', 'Elizabeth line', 'Gatwick Express',
+    'Grand Central', 'Great Northern', 'GWR', 'Greater Anglia', 'Heathrow Express',
+    'Hull Trains', 'LNER', 'London Northwestern Railway', 'London Overground',
+    'Lumo', 'Merseyrail', 'Northern', 'ScotRail', 'South Western Railway',
+    'Southeastern', 'Southern', 'Stansted Express', 'Thameslink',
+    'TransPennine Express', 'Transport for Wales', 'West Midlands Railway',
+    'Eurostar', 'London Underground', 'Govia Thameslink Railway', 'West Midlands Trains',
+    'Colas Rail', 'DB Cargo UK', 'DC Rail', 'Direct Rail Services', 'Freightliner',
+    'GB Railfreight', 'Heavy Haul Rail', 'Rail Operations Group', 'Varamis Rail',
+    'Locomotive Services', 'West Coast Railways', 'RailAdventure', 'Loram UK',
+    'Hanson & Hall', 'Legge Infrastructure Services',
+)
 LABELS = {'organisation': 'Organisation', 'function': 'Function', 'subfunction': 'Sub-function'}
 
 
@@ -24,6 +40,18 @@ class Hierarchy:
                 'name_key': name.casefold(), 'active': True, 'revision': 1,
                 'history': [],
             }}, upsert=True)
+
+        for name in OPERATORS:
+            key = 'org-' + name.lower().replace(' & ', '-').replace(' ', '-')
+            # Respect manually added, renamed and archived entries; never replace IDs.
+            if self.units.find_one({'_id': key}) or self.units.find_one({'kind': 'organisation', 'parent': '', 'name_key': name.casefold()}):
+                continue
+            try:
+                self.units.update_one({'_id': key}, {'$setOnInsert': {
+                    'kind': 'organisation', 'parent': '', 'name': name, 'name_key': name.casefold(),
+                    'active': True, 'revision': 1, 'history': []}}, upsert=True)
+            except DuplicateKeyError:
+                pass  # Another worker seeded or an administrator added this name.
 
     def all(self):
         return list(self.units.find().sort([('kind', 1), ('name_key', 1)]))

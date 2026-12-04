@@ -96,6 +96,7 @@ def csv_response(rows, filename):
 
 def register_planning(app, db, hierarchy, protected, page):
     bp = Blueprint('planning', __name__)
+    assignments = app.extensions['assignments']
     records, periods, settings, lookups, reports = db.planning_records, db.planning_periods, db.planning_settings, db.planning_lookups, db.pbr_reports
     records.create_index([('kind', 1), ('archived', 1), ('updated', -1)])
     records.create_index([('plan_id', 1), ('kind', 1)])
@@ -162,14 +163,14 @@ def register_planning(app, db, hierarchy, protected, page):
             reconcile()
 
     def context(**kwargs):
-        people = list(db.users.find({'status': 'active'}, {'name': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
+        people = list(db.users.find({'status': 'active'}, {'name': 1, 'email': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
         ps, current, ids = period_context()
         return dict(kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
                     periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
                     can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)), text_fields=TEXT_FIELDS,
                     milestone_statuses=MILESTONE_STATUSES, opportunity_statuses=OPPORTUNITY_STATUSES,
-                    **kwargs)
+                    assignment_email_ready=assignments.ready(), **kwargs)
 
     def render(screen, **kwargs):
         return page('planning', **context(screen=screen, **kwargs))
@@ -201,7 +202,8 @@ def register_planning(app, db, hierarchy, protected, page):
         r.update(hierarchy.profile(r) or {})
         owner_id = r.get('owner_id') or r.get('responsible_id')
         person = db.users.find_one({'_id': ObjectId(owner_id)}, {'name': 1}) if owner_id and ObjectId.is_valid(owner_id) else None
-        r['owner_name'] = person['name'] if person else r.get('external_owner') or 'Unassigned'
+        r['owner_name'] = person['name'] if person else (r.get('owner_email') or r.get('responsible_email') or r.get('external_owner') or 'Unassigned')
+        r['assignment_pending'] = bool((r.get('owner_email') or r.get('responsible_email')) and not owner_id)
         return r
 
     def scorecard(args):
@@ -235,6 +237,8 @@ def register_planning(app, db, hierarchy, protected, page):
     def listing(kind):
         if kind not in KINDS:
             abort(404)
+        if kind == 'milestone':
+            return redirect(url_for('planning.listing', kind='plan'), 302)
         query = scope_query(request.args)
         query['kind'] = kind
         if request.args.get('archived') == '1':
@@ -255,12 +259,6 @@ def register_planning(app, db, hierarchy, protected, page):
         return render('list', title=KINDS[kind], kind=kind, items=data, total=count, number=index,
                       prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)
 
-    def owner_value(form, key):
-        value = form.get(key, '')
-        if value and (not ObjectId.is_valid(value) or not db.users.find_one({'_id': ObjectId(value), 'status': 'active'})):
-            raise ValueError('Select an active account for the owner or responsibility.')
-        return value
-
     def payload(kind, form, old=None):
         value = {'title': text(form, 'title', 'Milestone' if kind == 'milestone' else 'Title', True, 2000 if kind == 'milestone' else 200)}
         for key, label in TEXT_FIELDS[kind]:
@@ -269,7 +267,7 @@ def register_planning(app, db, hierarchy, protected, page):
             value.update(hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id')))
             value['sketch_url'] = clean_url(value['sketch_url'])
             for key in ('accountable_id', 'responsible_id', 'lead_id'):
-                value[key] = owner_value(form, key)
+                value.update(assignments.resolve(form, key))
             value['flags'] = form.getlist('flags')
             allowed = {r['_id'] for r in lookups.find({'kind': 'flag', 'active': True})}
             if not set(value['flags']) <= allowed:
@@ -281,7 +279,7 @@ def register_planning(app, db, hierarchy, protected, page):
                 raise ValueError('Select an active plan.')
             value['plan_id'] = plan_id
             if kind != 'opportunity':
-                value['owner_id'] = owner_value(form, 'owner_id')
+                value.update(assignments.resolve(form, 'owner_id'))
                 value['external_owner'] = (old.get('external_owner', '') if old and kind == 'milestone' and 'external_owner' not in form else text(form, 'external_owner', 'External owner', maximum=150)) if not value['owner_id'] else ''
             if kind == 'milestone':
                 value['period_id'] = form.get('period_id', '')
@@ -327,6 +325,8 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
     @editor
     def create(kind):
+        if kind == 'milestone' and request.method == 'GET' and not request.args.get('plan_id'):
+            return redirect(url_for('planning.listing', kind='plan'), 302)
         if kind not in KINDS:
             abort(404)
         if request.method == 'POST':
@@ -334,8 +334,9 @@ def register_planning(app, db, hierarchy, protected, page):
                 value = payload(kind, request.form)
                 record = {'_id': uuid.uuid4().hex, 'kind': kind, **value, 'revision': 1, 'archived': False,
                           'created': stamp(), 'updated': stamp(), 'created_by': str(g.user['_id']),
-                          'history': [event('Created', after=value)], 'comments': []}
+                          'history': [event('Created', after=value)], 'comments': [], 'assignment_events': assignments.events(value, None, g.user)}
                 records.insert_one(record)
+                assignments.queue_record(record['_id'])
                 flash(f'{kind.capitalize()} created.')
                 return redirect(url_for('planning.detail', rid=record['_id']), 303)
             except (ValueError, HierarchyError) as exc:
@@ -358,6 +359,9 @@ def register_planning(app, db, hierarchy, protected, page):
                 before = {key: old.get(key) for key in value if old.get(key) != value[key]}
                 after = {key: value[key] for key in before}
                 pushes = {'history': event('Updated', before, after, comment)}
+                pending = assignments.events(value, old, g.user)
+                if pending:
+                    pushes['assignment_events'] = {'$each': pending}
                 if comment:
                     pushes['comments'] = {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': comment}
                 if not records.update_one({'_id': rid, 'revision': revision, 'archived': False}, {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
@@ -367,6 +371,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     membership = {k: value[k] for k in ('org_id','org','function_id','function','subfunction_id','subfunction')}
                     for child in records.find({'plan_id': rid, 'kind': {'$in': ['milestone', 'risk']}}):
                         records.update_one({'_id': child['_id'], 'revision': child['revision']}, {'$set': membership, '$inc': {'revision': 1}, '$push': {'history': event('Plan classification updated', after=membership)}})
+                assignments.queue_record(rid)
                 flash('Changes saved.')
                 return redirect(url_for('planning.detail', rid=rid), 303)
             except (ValueError, HierarchyError) as exc:
@@ -401,9 +406,12 @@ def register_planning(app, db, hierarchy, protected, page):
                 form = request.form.copy()
                 form['plan_id'] = rid  # Parent is fixed by the authorised route, never a posted value.
                 value = payload('milestone', form)
-                records.insert_one({'_id': uuid.uuid4().hex, 'kind': 'milestone', **value,
+                new_id = uuid.uuid4().hex
+                records.insert_one({'_id': new_id, 'kind': 'milestone', **value,
                     'revision': 1, 'archived': False, 'created': stamp(), 'updated': stamp(),
-                    'created_by': str(g.user['_id']), 'history': [event('Created', after=value)], 'comments': []})
+                    'created_by': str(g.user['_id']), 'history': [event('Created', after=value)], 'comments': [],
+                    'assignment_events': assignments.events(value, None, g.user)})
+                assignments.queue_record(new_id)
                 if request.args.get('fragment') == '1':
                     return {'saved': True, 'return_url': back_url}
                 flash('Milestone created.')
@@ -444,11 +452,15 @@ def register_planning(app, db, hierarchy, protected, page):
                 before = {k: old.get(k) for k in value if value[k] != old.get(k)}
                 after = {k: value[k] for k in before}
                 pushes = {'history': event('Updated', before, after, note)}
+                pending = assignments.events(value, old, g.user)
+                if pending:
+                    pushes['assignment_events'] = {'$each': pending}
                 if note:
                     pushes['comments'] = {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}
                 if not records.update_one({'_id': rid, 'revision': revision, 'archived': False},
                     {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
                     raise ValueError('This milestone has changed since you opened it. Cancel and reopen it before saving; your entries are shown below.')
+                assignments.queue_record(rid)
                 if request.args.get('fragment') == '1':
                     return {'saved': True, 'return_url': back_url}
                 return redirect(back_url, 303)
@@ -678,6 +690,19 @@ def register_planning(app, db, hierarchy, protected, page):
                       entries=list(lookups.find({'kind':section}).sort('name',1)), chosen=chosen,
                       all_people=list(db.users.find({}, {'name':1,'email':1,'role':1,'status':1,'pbr_access':1}).sort('name',1)) if section=='people' else [],
                       email_templates=list(settings.find({'_id': {'$in':['email-period','email-overdue']}})), stats=stats, error=error), 400 if error else 200
+
+    @bp.route('/planning/notifications', methods=['GET', 'POST'])
+    @protected(admin=True)
+    def notifications():
+        if request.method == 'POST':
+            if not assignments.ready():
+                flash('Emails remain pending. A verified sender and sending connection are not configured.')
+            else:
+                assignments.process_pending()
+                flash('Processed up to three pending notifications. Accepted means accepted by the email provider, not confirmed delivered.')
+            return redirect(url_for('planning.notifications'), 303)
+        return render('notifications', title='Assignment notifications',
+            mail=list(db.assignment_mail.find({}, {'payload':0}).sort('created',-1).limit(100)))
 
     @bp.get('/planning/reminders/<kind>')
     @protected(admin=True)

@@ -49,8 +49,8 @@
         <meta name="description"
               content="Account access for East Coast performance planning.">
         <title>{{ pagetitles.get(view,'Account access') }} · East Coast Performance Planning</title>
-        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-quickcreate-v2') }}">
-        <script src="{{ url_for('static',filename='portal.js',v='20261204-quickcreate-v2') }}" defer></script>
+        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-emailowners') }}">
+        <script src="{{ url_for('static',filename='portal.js',v='20261204-emailowners') }}" defer></script>
     </head>
     <body>
         <a class="skip" href="#content">Skip to content</a>
@@ -59,8 +59,8 @@
                 <a class="brand" href="{{ url_for('workspace') if g.user else '/' }}">
 <span>East Coast<small>Performance Planning System</small></span></a>
                 <nav aria-label="Main navigation">{% if g.user %}<a href="{{ url_for('account') }}">My account</a><form class="inline" action="{{ url_for('logout') }}" method="post">{{ csrf() }}<button class="nav-button">Sign out</button></form>{% else %}<a class="help-nav" href="{{ url_for('help_page') }}">{{ icon("help") }} Access help</a>{% endif %}</nav></div></header>
-            {% if g.user %}<nav class="app-nav" aria-label="Planning navigation"><a href="/workspace">Overview</a>{% for key,label in [('plan','Plans'),('milestone','Milestones'),('risk','Risks'),('action','Actions'),('opportunity','Opportunities')] %}<a href="/planning/{{ key }}">{{ label }}</a>{% endfor %}<a href="/planning/reports">PBR reports</a>{% if g.user.role=='admin' %}<a href="/review">Approvals</a><a href="/settings">Settings</a>{% endif %}</nav>{% endif %}<main class="container" id="content">
-                <div class="breadcrumb"><span>East Coast</span>{{ icon("right") }}<span>{{ 'Account access' if not g.user else 'Planning workspace' }}</span>{% if view not in ["register","login","workspace"] %}{{ icon("right") }}<strong>{{ pagetitles[view] }}</strong>{% endif %}</div>
+            {% if g.user %}<nav class="app-nav" aria-label="Planning navigation"><a href="/workspace">Overview</a>{% for key,label in [('plan','Plans'),('risk','Risks'),('action','Actions'),('opportunity','Opportunities')] %}<a href="/planning/{{ key }}">{{ label }}</a>{% endfor %}<a href="/planning/reports">PBR reports</a>{% if g.user.role=='admin' %}<a href="/review">Approvals</a><a href="/settings">Settings</a>{% endif %}</nav>{% endif %}<main class="container" id="content">
+                <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('workspace') if g.user else url_for('login') }}">East Coast</a>{{ icon("right") }}<a href="{{ url_for('workspace') if g.user else url_for('login') }}">{{ 'Account access' if not g.user else 'Planning workspace' }}</a>{% if view not in ["register","login","workspace"] %}{{ icon("right") }}<strong aria-current="page">{{ pagetitles[view] }}</strong>{% endif %}</nav>
                 {% set wide = view in ['review','account','workspace','settings','planning'] %}
                 <div class="layout {{ 'wide' if wide else '' }}">
                     <section class="panel {{ 'workspace-panel' if wide else '' }}"

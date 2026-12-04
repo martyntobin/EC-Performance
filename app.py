@@ -27,6 +27,7 @@ from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from hierarchy import Hierarchy, HierarchyError, LABELS
 from planning import register_planning
+from assignments import Assignments
 
 ORGS = ("LNER", "Network Rail", "Other organisation")
 PASSWORDS = PasswordHasher()
@@ -69,6 +70,9 @@ def create_app(config=None, database=None):
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=os.environ.get("SECRET_KEY"),
+        RESEND_API_KEY=os.environ.get('RESEND_API_KEY', ''),
+        MAIL_FROM=os.environ.get('MAIL_FROM', ''),
+        MAIL_ASSIGNMENTS_ENABLED=os.environ.get('MAIL_ASSIGNMENTS_ENABLED') == 'true',
         SETUP_KEY=os.environ.get("ADMIN_SETUP_KEY", ""),
         PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL")
         or os.environ.get("RENDER_EXTERNAL_URL"),
@@ -89,6 +93,7 @@ def create_app(config=None, database=None):
         client = MongoClient(os.environ["MONGODB_URI"], tz_aware=True)
         database = client[os.environ.get("MONGODB_DB", "east_coast_planning")]
     hierarchy = Hierarchy(database)
+    app.extensions['assignments'] = Assignments(database, app.config)
     users, sessions, limits = database.users, database.sessions, database.rate_limits
     users.create_index("email", unique=True)
     users.create_index("owner", unique=True, partialFilterExpression={"owner": True})
@@ -122,6 +127,7 @@ def create_app(config=None, database=None):
                 session.clear()
             else:
                 g.user.update(hierarchy.profile(g.user) or {})
+                app.extensions['assignments'].claim(g.user)
 
     @app.after_request
     def headers(response):
@@ -192,6 +198,7 @@ def create_app(config=None, database=None):
         session.clear()
 
     def sign_in(account):
+        app.extensions['assignments'].claim(account)
         sign_out()
         raw = secrets.token_urlsafe(32)
         sessions.insert_one(

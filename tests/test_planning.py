@@ -7,14 +7,14 @@ from scoring import *
 MEMBERSHIP = {'org_id':'org-network-rail','function_id':'test-fn','subfunction_id':'test-sub'}
 
 def create(c, db, kind, **values):
-    response = post(c, '/planning/'+kind+'/new', {'title':'Test '+kind, **MEMBERSHIP, **values})
+    response = post(c, '/planning/'+kind+'/new', {'title':'Test '+kind, **MEMBERSHIP, **values}, form='/planning/plan' if kind=='milestone' else None)
     assert response.status_code == 303, response.data.decode()
     return db.planning_records.find_one({'_id':response.location.rsplit('/',1)[-1]})
 
 def test_all_views_and_linked_records(env):
     app, db = env
     c = owner(app)
-    for path in ['/workspace','/planning','/settings','/profile','/planning/reports'] + ['/planning/'+k for k in ['plan','milestone','risk','action','opportunity']] + ['/planning/'+k+'/new' for k in ['plan','milestone','risk','action','opportunity']] + ['/planning/settings/'+k for k in ['rag','periods','forum','flag','link','people','email','overview']]:
+    for path in ['/workspace','/planning','/settings','/profile','/planning/reports'] + ['/planning/'+k for k in ['plan','risk','action','opportunity']] + ['/planning/'+k+'/new' for k in ['plan','risk','action','opportunity']] + ['/planning/settings/'+k for k in ['rag','periods','forum','flag','link','people','email','overview']]:
         r = get(c,path)
         assert r.status_code == 200, (path,r.data.decode())
     p = create(c,db,'plan',description='A plan')

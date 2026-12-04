@@ -1,0 +1,6 @@
+{% set role=owner_key|replace('_id','') %}
+{% set selection=namespace(email=values.get(role+'_email','')) %}
+{% for person in people %}{% if person._id|string==values.get(owner_key,'')|string %}{% set selection.email=person.email %}{% endif %}{% endfor %}
+<label class="field"><span>{{ owner_label }}</span><input type="text" name="{{ role }}_contact" list="people-{{ role }}" value="{{ values.get(role+'_contact',selection.email) }}" placeholder="Search name or email, or enter a new email" maxlength="254" autocomplete="off" aria-describedby="people-help-{{ role }}"></label>
+<datalist id="people-{{ role }}">{% for person in people %}<option value="{{ person.email }}">{{ person.name }} · {{ person.org }}</option>{% endfor %}</datalist>
+<small class="muted" id="people-help-{{ role }}">Select a person or enter an email address. New email assignments link after account approval and activation. {% if not assignment_email_ready %}Notification emails are pending until sending is configured.{% endif %}</small>
