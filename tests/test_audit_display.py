@@ -8,7 +8,7 @@ def test_creation_resolves_names_and_hides_empty_duplicate_fields():
     db=mongomock.MongoClient().db
     uid=ObjectId()
     db.users.insert_one({'_id':uid,'name':'Alex Smith'})
-    original={'kind':'plan','history':[{'action':'Created','name':'Reviewer','at':datetime(2026,7,1,10,tzinfo=timezone.utc),
+    original={'_id':'plan','kind':'plan','history':[{'action':'Created','name':'Reviewer','at':datetime(2026,7,1,10,tzinfo=timezone.utc),
        'before':{},'after':{'title':'Dispatch plan','description':'','org_id':'org-lner','org':'LNER',
        'accountable_id':str(uid),'flags':[]}}]}
     result=format_history(original,db)[0]

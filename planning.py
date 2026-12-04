@@ -17,6 +17,7 @@ from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
 from audit_display import format_history
+from milestone_schedule import baseline, schedule_report, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
@@ -169,7 +170,7 @@ def register_planning(app, db, hierarchy, protected, page):
     def context(**kwargs):
         people = list(db.users.find({'status': 'active'}, {'name': 1, 'email': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
         ps, current, ids = period_context()
-        return dict(readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
+        return dict(schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
                     periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
                     can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
@@ -200,6 +201,7 @@ def register_planning(app, db, hierarchy, protected, page):
             ms = list(records.find({'kind': 'milestone', 'plan_id': r['_id'], 'archived': False}))
             r['rag'] = individual_plan(ms, pids if pids is not None else period_context()[2])
         elif r['kind'] == 'milestone':
+            r.update(schedule_report(r,list(periods.find())))
             r['rag'] = MILESTONE_RAG[r['status']]
         elif r['kind'] == 'risk':
             r['rag'] = risk_rag(r['residual_impact'], r['residual_likelihood'], config)
@@ -343,6 +345,10 @@ def register_planning(app, db, hierarchy, protected, page):
                 if status not in MILESTONE_STATUSES and not (old and old['status'] == OVERDUE and status == OVERDUE):
                     raise ValueError('Select a milestone status. Overdue is set by the system.')
                 value['status'] = status
+                original, source = baseline(old) if old else (value['period_id'], 'captured_at_creation')
+                value.update(original_period_id=original, baseline_source=source)
+                if old and value['period_id'] != old['period_id'] and not text(form,'comment','Reason for changing completion period'):
+                    raise ValueError('Give a reason for changing the completion period / year.')
             elif kind == 'risk':
                 value['from_date'] = iso_date(form, 'from_date', 'Risk start date')
                 value['to_date'] = iso_date(form, 'to_date', 'Risk end date')
@@ -391,6 +397,7 @@ def register_planning(app, db, hierarchy, protected, page):
             status = field('status') or 'Not Started'
             if status not in MILESTONE_STATUSES: raise ValueError('Select a valid milestone status.')
             value = {'title':title,'description':'','plan_id':plan['_id'],'period_id':period,'status':status,
+                     'original_period_id':period,'baseline_source':'captured_at_creation',
                      'external_owner':'',**assignments.resolve({'owner_contact':contact},'owner_id'),
                      **{key:plan[key] for key in ('org_id','org','function_id','function','subfunction_id','subfunction')}}
             rows.append({'_id':plan['_id']+'-initial-'+str(i),'kind':'milestone',**value,'revision':1,
@@ -718,6 +725,7 @@ def register_planning(app, db, hierarchy, protected, page):
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
         query = {**scope_query({} if kind == 'opportunity' else request.args), 'kind': kind}
         fields += ['system_model_id', 'system_model_name', 'source_problem_id']
+        if kind=='milestone': fields += list(SCHEDULE_FIELDS)
         if kind == 'opportunity':
             for key in ('wsm_area','ldg_area','status'):
                 if request.args.get(key): query[key] = request.args[key]

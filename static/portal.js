@@ -4,11 +4,14 @@ function initialiseMilestoneNotes(root) {
     if (!note) return;
     const input = note.querySelector('textarea');
     function refresh() {
-      const changed = select.value !== select.dataset.originalStatus;
+      const period = select.form.querySelector('[data-original-period]');
+      const changed = select.value !== select.dataset.originalStatus || (period && period.value !== period.dataset.originalPeriod);
       note.hidden = !changed && !input.value;
       input.required = changed;
     }
     select.addEventListener('change', refresh);
+    const period = select.form.querySelector('[data-original-period]');
+    if (period) period.addEventListener('change', refresh);
     refresh();
   });
 }

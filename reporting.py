@@ -1,3 +1,4 @@
+from milestone_schedule import schedule_report, FIELDS as SCHEDULE_FIELDS
 """Read-only Power BI feed. Only explicitly selected reporting fields leave the app."""
 import hashlib
 import hmac
@@ -8,6 +9,7 @@ from flask import Blueprint, Response, abort, g, jsonify, render_template, reque
 from scoring import DEFAULT_RULES, MILESTONE_RAG, OVERDUE, action_rag, individual_plan, overdue_milestone, risk_rag
 
 FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision', 'source_problem_id', 'wsm_area', 'ldg_area', 'source_organisation', 'raised_by', 'date_raised', 'right_time_impact', 't3_impact', 'cancellations_impact', 'customer_impact', 'reputation_impact', 'effort_score')
+FIELDS += SCHEDULE_FIELDS
 
 
 def reporting_data(db):
@@ -38,6 +40,7 @@ def reporting_data(db):
         if kind=='plan':
             r['rag'] = individual_plan([m for m in records if m['kind']=='milestone' and m.get('plan_id')==r['_id']],pids)
         elif kind=='milestone':
+            r.update(schedule_report(r,periods))
             r['rag'] = MILESTONE_RAG[r['status']]
         elif kind=='risk':
             r['inherent_score'] = r['inherent_impact'] * r['inherent_likelihood']

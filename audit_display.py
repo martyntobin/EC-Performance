@@ -11,12 +11,12 @@ LABELS = {
     'period_id':'Completion period','system_model_id':'System Performance Model','plan_id':'Linked plan',
     'source_problem_id':'Source problem statement','forum_id':'Forum','wsm_area':'Whole System Performance Model Category',
     'ldg_area':'LDG Area','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
-    'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date',
+    'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date','original_period_id':'Original completion period',
 }
 EMPTY = (None, '', [], {})
 
 
-def format_history(record, db):
+def _format_record_history(record, db):
     cache = {}
     def lookup(collection, value, fallback, label='name'):
         key = (collection, str(value), label)
@@ -33,7 +33,7 @@ def format_history(record, db):
             return snapshot.get(name) or lookup('org_units',value,'Previous selection unavailable')
         if key in ('owner_id','accountable_id','responsible_id','lead_id'):
             return lookup('users',value,snapshot.get(key[:-3]+'_email') or 'Previous person unavailable')
-        if key=='period_id': return lookup('planning_periods',value,'Previous period unavailable')
+        if key in ('period_id','original_period_id'): return lookup('planning_periods',value,'Previous period unavailable')
         if key in ('plan_id','source_problem_id'): return lookup('planning_records',value,'Previous record unavailable','title')
         if key in ('system_model_id','forum_id'): return lookup('planning_lookups',value,'Previous selection unavailable')
         if key=='flags': return ', '.join(lookup('planning_lookups',v,'Previous flag unavailable') for v in value)
@@ -57,7 +57,7 @@ def format_history(record, db):
             if key.endswith('_email') and key[:-6]+'_id' in keys:
                 idkey=key[:-6]+'_id'
                 if before.get(idkey) or after.get(idkey): continue
-            if key.startswith('_') or key in ('revision','updated','assignment_events'): continue
+            if key.startswith('_') or key in ('revision','updated','assignment_events','baseline_source'): continue
             changes.append({'label':LABELS.get(key,key.replace('_',' ').capitalize()),
                             'before':display(key,old,before), 'after':display(key,new,after)})
         action=event.get('action','Updated')
@@ -69,6 +69,25 @@ def format_history(record, db):
         if at:
             if at.tzinfo is None: at=at.replace(tzinfo=ZoneInfo('UTC'))
             at=at.astimezone(ZoneInfo('Europe/London')).strftime('%d %b %Y at %H:%M %Z')
-        events.append({'summary':summary,'name':event.get('name','System'),'at':at,
+        events.append({'sort_at':event.get('at').replace(tzinfo=ZoneInfo('UTC')).timestamp() if event.get('at') else 0,'record_label':('Problem statement' if record.get('kind')=='opportunity' else record.get('kind','Record').capitalize())+' · '+record.get('title','Untitled'),'record_id':record.get('_id'), 'summary':summary,'name':event.get('name','System'),'at':at,
                        'message':event.get('message',''),'created':created,'changes':changes})
     return events
+
+
+def format_history(record, db):
+    events = _format_record_history(record, db)
+    if record.get('kind') == 'plan':
+        rid = record['_id']
+        related = db.planning_records.find({'_id':{'$ne':rid}, '$or':[
+            {'plan_id':rid},{'history.before.plan_id':rid},{'history.after.plan_id':rid}]})
+        for child in related:
+            linked = child.get('plan_id')
+            selected = []
+            for event in reversed(child.get('history',[])):
+                before,after=event.get('before') or {},event.get('after') or {}
+                if rid in (linked,before.get('plan_id'),after.get('plan_id')):
+                    selected.append(event)
+                if 'plan_id' in before: linked=before['plan_id']
+            child['history']=list(reversed(selected))
+            events.extend(_format_record_history(child,db))
+    return sorted(events,key=lambda e:e['sort_at'],reverse=True)

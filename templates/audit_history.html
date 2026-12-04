@@ -1,5 +1,5 @@
 {% for e in readable_history(record) %}
-<article class="timeline audit-event"><strong>{{ e.summary }}</strong><small>{{ e.name }} · {{ e.at }}</small>
+<article class="timeline audit-event"><strong>{{ e.summary }}</strong>{% if record.kind=='plan' %}<p><a href="{{ url_for('planning.detail',rid=e.record_id) }}">{{ e.record_label }}</a></p>{% endif %}<small>{{ e.name }} · {{ e.at }}</small>
 {% if e.message %}<p class="prose">{{ e.message }}</p>{% endif %}
 {% if e.changes %}<div class="table-wrap"><table><thead><tr><th>What changed</th>{% if not e.created %}<th>Before</th>{% endif %}<th>{{ 'Details recorded' if e.created else 'After' }}</th></tr></thead>
 <tbody>{% for change in e.changes %}<tr><th scope="row">{{ change.label }}</th>{% if not e.created %}<td class="prose">{{ change.before }}</td>{% endif %}<td class="prose">{{ change.after }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
