@@ -1,0 +1,619 @@
+import hashlib
+import hmac
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from urllib.parse import quote, urlencode
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError, VerificationError
+from bson import ObjectId
+from email_validator import EmailNotValidError, validate_email
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask_wtf.csrf import CSRFError, CSRFProtect
+from werkzeug.middleware.proxy_fix import ProxyFix
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
+
+ORGS = ("LNER", "Network Rail", "Other organisation")
+PASSWORDS = PasswordHasher()
+DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
+STATES = ("pending", "invited", "active", "declined", "revoked")
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def email_field():
+    return request.form.get("email", "").strip().lower()
+
+
+def valid_email(value):
+    try:
+        validate_email(value, check_deliverability=False)
+    except EmailNotValidError:
+        return False
+    return True
+
+
+def good_password(value):
+    return 15 <= len(value) <= 128
+
+
+def matches(encoded, password):
+    try:
+        return PASSWORDS.verify(encoded, password)
+    except (VerifyMismatchError, VerificationError):
+        return False
+
+
+def create_app(config=None, database=None):
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=os.environ.get("SECRET_KEY"),
+        SETUP_KEY=os.environ.get("ADMIN_SETUP_KEY", ""),
+        PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL")
+        or os.environ.get("RENDER_EXTERNAL_URL"),
+        SESSION_COOKIE_NAME="ec_planning",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+        SESSION_REFRESH_EACH_REQUEST=False,
+        MAX_CONTENT_LENGTH=32_768,
+        WTF_CSRF_TIME_LIMIT=14400,
+    )
+    if config:
+        app.config.update(config)
+    if not app.secret_key:
+        raise RuntimeError("Set SECRET_KEY before starting the application.")
+    if database is None:
+        client = MongoClient(os.environ["MONGODB_URI"], tz_aware=True)
+        database = client[os.environ.get("MONGODB_DB", "east_coast_planning")]
+    users, sessions, limits = database.users, database.sessions, database.rate_limits
+    users.create_index("email", unique=True)
+    users.create_index("owner", unique=True, partialFilterExpression={"owner": True})
+    users.create_index([("status", 1), ("created", 1)])
+    users.create_index("link_hash", unique=True, sparse=True)
+    sessions.create_index("expires", expireAfterSeconds=0)
+    limits.create_index("expires", expireAfterSeconds=0)
+    if os.environ.get("RENDER"):
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
+    CSRFProtect(app)
+
+    @app.before_request
+    def identify():
+        g.user = None
+        if request.endpoint in ("static", "health"):
+            return
+        token = session.get("access")
+        if token:
+            record = sessions.find_one(
+                {"_id": digest(token), "expires": {"$gt": now()}}
+            )
+            if record:
+                g.user = users.find_one(
+                    {
+                        "_id": record["uid"],
+                        "status": "active",
+                        "version": record["version"],
+                    }
+                )
+            if not g.user:
+                session.clear()
+
+    @app.after_request
+    def headers(response):
+        response.headers["Cache-Control"] = (
+            "public, max-age=3600" if request.endpoint == "static" else "no-store"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            "font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+        )
+        if app.config["SESSION_COOKIE_SECURE"]:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    def throttle(action, subject, maximum, window=900):
+        current = now()
+        bucket = int(current.timestamp()) // window
+        key = hmac.new(
+            app.secret_key.encode(), f"{action}/{subject}/{bucket}".encode(), "sha256"
+        ).hexdigest()
+        doc = limits.find_one_and_update(
+            {"_id": key},
+            {
+                "$inc": {"count": 1},
+                "$setOnInsert": {"expires": current + timedelta(seconds=window * 2)},
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc["count"] > maximum:
+            abort(429)
+
+    def visitor_limit(action, maximum):
+        # Render appends its client address at the trusted right edge of X-Forwarded-For.
+        peer = request.remote_addr or ""
+        if os.environ.get("RENDER") and request.access_route:
+            peer = request.access_route[-1]
+        throttle(action, peer, maximum)
+
+    def protected(fn=None, *, admin=False):
+        def decorate(handler):
+            @wraps(handler)
+            def checked(*args, **kwargs):
+                if not g.user:
+                    return redirect(url_for("login"))
+                if admin and g.user.get("role") != "admin":
+                    abort(403)
+                return handler(*args, **kwargs)
+
+            return checked
+
+        return decorate(fn) if fn else decorate
+
+    def page(view, **kwargs):
+        return render_template("main.html", view=view, orgs=ORGS, **kwargs)
+
+    def sign_out():
+        if session.get("access"):
+            sessions.delete_one({"_id": digest(session["access"])})
+        session.clear()
+
+    def sign_in(account):
+        sign_out()
+        raw = secrets.token_urlsafe(32)
+        sessions.insert_one(
+            {
+                "_id": digest(raw),
+                "uid": account["_id"],
+                "version": account["version"],
+                "expires": now() + app.permanent_session_lifetime,
+            }
+        )
+        session.permanent = True
+        session["access"] = raw
+
+    @app.get("/health")
+    def health():
+        database.command("ping")
+        return {"status": "ok"}
+
+    @app.route("/", methods=["GET", "POST"])
+    @app.route("/register", methods=["GET", "POST"])
+    def register():
+        if g.user:
+            return redirect(url_for("workspace"))
+        if request.method == "POST":
+            visitor_limit("register", 16)
+            name, email, org = (
+                request.form.get("name", "").strip(),
+                email_field(),
+                request.form.get("org"),
+            )
+            if not 1 <= len(name) <= 80 or not valid_email(email) or org not in ORGS:
+                return (
+                    page(
+                        "register",
+                        error="Enter your name, a valid email address and an organisation.",
+                    ),
+                    400,
+                )
+            try:
+                users.insert_one(
+                    {
+                        "name": name,
+                        "email": email,
+                        "org": org,
+                        "status": "pending",
+                        "role": "member",
+                        "version": 1,
+                        "created": now(),
+                        "updated": now(),
+                    }
+                )
+            except DuplicateKeyError:
+                pass  # A repeated or unauthenticated request must never change an existing account.
+            return redirect(url_for("submitted"), 303)
+        return page("register")
+
+    @app.get("/request-received")
+    def submitted():
+        return page("submitted")
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if g.user:
+            return redirect(url_for("workspace"))
+        if request.method == "POST":
+            visitor_limit("login", 80)
+            email, password = email_field(), request.form.get("password", "")
+            throttle("login-account", email, 15)
+            account = users.find_one({"email": email, "status": "active"})
+            correct = matches(
+                (account or {}).get("password_hash", DUMMY_HASH), password[:129]
+            )
+            if not account or not correct or len(password) > 128:
+                return (
+                    page(
+                        "login",
+                        error="Sign-in failed. Check your details and make sure you have activated your account.",
+                    ),
+                    401,
+                )
+            sign_in(account)
+            return redirect(url_for("workspace"), 303)
+        return page("login")
+
+    @app.post("/logout")
+    def logout():
+        sign_out()
+        return redirect(url_for("login"), 303)
+
+    @app.get("/help")
+    def help_page():
+        return page("help")
+
+    @app.route("/forgot", methods=["GET", "POST"])
+    def forgot():
+        if request.method == "POST":
+            visitor_limit("recovery", 18)
+            email = email_field()
+            if valid_email(email):
+                users.update_one(
+                    {"email": email, "status": "active"}, {"$set": {"recovery": True}}
+                )
+            return page("recovery_requested")
+        return page("forgot")
+
+    @app.route("/activate", methods=["GET", "POST"])
+    def activate():
+        if request.method == "GET":
+            return page("activate")
+        visitor_limit("activate", 32)
+        token, password = request.form.get("token", ""), request.form.get(
+            "password", ""
+        )
+        if not good_password(password) or password != request.form.get("confirm"):
+            return (
+                page(
+                    "activate",
+                    error="Use 15 to 128 characters and enter the same password twice.",
+                ),
+                400,
+            )
+        criteria = {
+            "link_hash": digest(token),
+            "link_until": {"$gt": now()},
+            "status": {"$in": ["invited", "active"]},
+        }
+        if len(token) < 32 or not users.find_one(criteria, {"_id": 1}):
+            return page("invalid_link"), 400
+        account = users.find_one_and_update(
+            criteria,
+            {
+                "$set": {
+                    "status": "active",
+                    "password_hash": PASSWORDS.hash(password),
+                    "updated": now(),
+                    "recovery": False,
+                },
+                "$inc": {"version": 1},
+                "$unset": {"link_hash": "", "link_until": ""},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not account:
+            return page("invalid_link"), 400
+        sign_in(account)
+        return redirect(url_for("workspace"), 303)
+
+    @app.route("/setup", methods=["GET", "POST"])
+    def setup():
+        if not app.config["SETUP_KEY"] or users.find_one({"owner": True}, {"_id": 1}):
+            abort(404)
+        if request.method == "POST":
+            visitor_limit("setup", 8)
+            if not hmac.compare_digest(
+                request.form.get("key", "").encode(), app.config["SETUP_KEY"].encode()
+            ):
+                return page("setup", error="The setup key is incorrect."), 403
+            email, name, password = (
+                email_field(),
+                request.form.get("name", "").strip(),
+                request.form.get("password", ""),
+            )
+            org = request.form.get("org")
+            if (
+                not valid_email(email)
+                or not 1 <= len(name) <= 80
+                or not good_password(password)
+                or org not in ORGS
+            ):
+                return (
+                    page(
+                        "setup",
+                        error="Check your details and use a password of 15 to 128 characters.",
+                    ),
+                    400,
+                )
+            try:
+                account = users.find_one_and_update(
+                    {"email": email, "owner": {"$ne": True}},
+                    {
+                        "$set": {
+                            "name": name,
+                            "org": org,
+                            "owner": True,
+                            "role": "admin",
+                            "status": "active",
+                            "password_hash": PASSWORDS.hash(password),
+                            "updated": now(),
+                        },
+                        "$setOnInsert": {"created": now()},
+                        "$inc": {"version": 1},
+                        "$unset": {"link_hash": "", "link_until": "", "recovery": ""},
+                    },
+                    upsert=True,
+                    return_document=ReturnDocument.AFTER,
+                )
+            except DuplicateKeyError:
+                abort(409)
+            sign_in(account)
+            return redirect(url_for("review"), 303)
+        return page("setup")
+
+    @app.get("/workspace")
+    @protected
+    def workspace():
+        return page("workspace")
+
+    @app.route("/account", methods=["GET", "POST"])
+    @protected
+    def account():
+        if request.method == "POST":
+            action = request.form.get("action")
+            if action == "name":
+                name = request.form.get("name", "").strip()
+                if not 1 <= len(name) <= 80:
+                    return (
+                        page("account", error="Enter a name of up to 80 characters."),
+                        400,
+                    )
+                users.update_one(
+                    {"_id": g.user["_id"]}, {"$set": {"name": name, "updated": now()}}
+                )
+                flash("Your name has been updated.")
+            elif action == "password":
+                throttle("change-password", str(g.user["_id"]), 12)
+                old, new = request.form.get("current", ""), request.form.get(
+                    "password", ""
+                )
+                if (
+                    not matches(g.user["password_hash"], old[:129])
+                    or not good_password(new)
+                    or new != request.form.get("confirm")
+                ):
+                    return (
+                        page(
+                            "account",
+                            error="Check your current password and enter the same new password twice.",
+                        ),
+                        400,
+                    )
+                updated = users.find_one_and_update(
+                    {
+                        "_id": g.user["_id"],
+                        "version": g.user["version"],
+                        "status": "active",
+                    },
+                    {
+                        "$set": {
+                            "password_hash": PASSWORDS.hash(new),
+                            "updated": now(),
+                            "recovery": False,
+                        },
+                        "$inc": {"version": 1},
+                        "$unset": {"link_hash": "", "link_until": ""},
+                    },
+                    return_document=ReturnDocument.AFTER,
+                )
+                if not updated:
+                    abort(409)
+                sign_in(updated)
+                flash("Password changed. Other sessions have been signed out.")
+            else:
+                abort(400)
+            return redirect(url_for("account"), 303)
+        return page("account")
+
+    @app.get("/review")
+    @protected(admin=True)
+    def review():
+        status = request.args.get("status", "pending")
+        if status not in (*STATES, "recovery"):
+            abort(400)
+        query = (
+            {"recovery": True, "status": "active"}
+            if status == "recovery"
+            else {"status": status}
+        )
+        number = max(1, min(request.args.get("page", 1, type=int), 10000))
+        records = list(
+            users.find(query, {"password_hash": 0, "link_hash": 0})
+            .sort([("created", 1), ("_id", 1)])
+            .skip((number - 1) * 25)
+            .limit(26)
+        )
+        counts = {s: users.count_documents({"status": s}) for s in STATES}
+        counts["recovery"] = users.count_documents(
+            {"recovery": True, "status": "active"}
+        )
+        return page(
+            "review",
+            records=records[:25],
+            status=status,
+            counts=counts,
+            number=number,
+            more=len(records) > 25,
+        )
+
+    @app.post("/review/<uid>")
+    @protected(admin=True)
+    def decide(uid):
+        if not ObjectId.is_valid(uid):
+            abort(404)
+        target = users.find_one({"_id": ObjectId(uid)})
+        if not target:
+            abort(404)
+        action = request.form.get("action")
+        rules = {
+            "approve": ("pending", "revoked", "declined"),
+            "reissue": ("invited",),
+            "decline": ("pending",),
+            "revoke": ("invited", "active"),
+            "reset": ("active",),
+            "promote": ("active",),
+            "demote": ("active",),
+        }
+        if action not in rules or target["status"] not in rules[action]:
+            abort(409)
+        if target.get("owner") and action != "reset":
+            abort(403)
+        if target.get("role") == "admin" and (
+            not g.user.get("owner") or action not in ("reset", "demote", "revoke")
+        ):
+            abort(403)
+        if action in ("promote", "demote") and not g.user.get("owner"):
+            abort(403)
+        criteria = {
+            "_id": target["_id"],
+            "status": target["status"],
+            "version": target["version"],
+        }
+        patch = {"updated": now(), "reviewed_by": g.user["_id"]}
+        update = {"$set": patch, "$inc": {"version": 1}}
+        if action in ("approve", "reissue", "reset"):
+            if action == "reset" and not target.get("recovery"):
+                abort(409)
+            origin = app.config.get("PUBLIC_BASE_URL")
+            if not origin:
+                return (
+                    page(
+                        "problem",
+                        title="Link creation unavailable",
+                        message="Set the public service URL before issuing links.",
+                    ),
+                    503,
+                )
+            token = secrets.token_urlsafe(32)
+            patch.update(
+                link_hash=digest(token), link_until=now() + timedelta(hours=24)
+            )
+            if action != "reset":
+                patch["status"] = "invited"
+            else:
+                # Keep existing sessions valid until the holder actually redeems a reset link.
+                update.pop("$inc")
+                criteria.update(recovery=True)
+                patch["recovery"] = False
+            if not users.update_one(criteria, update).matched_count:
+                abort(409)
+            link = origin.rstrip("/") + "/activate#" + token
+            body = (
+                "Use this one-time link within 24 hours to set your East Coast Performance Planning password.\n\n"
+                + link
+            )
+            mailto = (
+                "mailto:"
+                + quote(target["email"], safe="@")
+                + "?"
+                + urlencode(
+                    {"subject": "East Coast Performance Planning account", "body": body}
+                )
+            )
+            return page("issued", link=link, recipient=target["email"], mailto=mailto)
+        if action in ("promote", "demote"):
+            patch["role"] = "admin" if action == "promote" else "member"
+        else:
+            patch.update(
+                role="member",
+                status="declined" if action == "decline" else "revoked",
+                recovery=False,
+            )
+            update["$unset"] = {"password_hash": "", "link_hash": "", "link_until": ""}
+        if not users.update_one(criteria, update).matched_count:
+            abort(409)
+        flash(
+            {
+                "promote": "Approver access granted.",
+                "demote": "Approver access removed.",
+                "decline": "Request declined.",
+                "revoke": "Access revoked.",
+            }[action]
+        )
+        return redirect(url_for("review", status=target["status"]), 303)
+
+    @app.errorhandler(CSRFError)
+    def csrf_error(error):
+        return (
+            page(
+                "problem",
+                title="Form expired",
+                message="Reopen the page and submit the form again.",
+            ),
+            400,
+        )
+
+    @app.errorhandler(PyMongoError)
+    def db_error(error):
+        return (
+            page(
+                "problem",
+                title="Temporarily unavailable",
+                message="Account services are unavailable. Please try again shortly.",
+            ),
+            503,
+        )
+
+    for code, title, detail in [
+        (403, "Access restricted", "An authorised approver is required for this page."),
+        (
+            404,
+            "Page unavailable",
+            "This page is unavailable or the address has changed.",
+        ),
+        (
+            409,
+            "Account already updated",
+            "Refresh the approval queue to see the current account status.",
+        ),
+        (429, "Too many attempts", "Please wait 15 minutes before trying again."),
+    ]:
+
+        def handler(error, code=code, title=title, detail=detail):
+            return page("problem", title=title, message=detail), code
+
+        app.register_error_handler(code, handler)
+    return app

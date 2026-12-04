@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: east-coast-performance-planning
+    runtime: python
+    region: frankfurt
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 3 'app:create_app()'
+    healthCheckPath: /health
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: east_coast_planning
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_SETUP_KEY
+        generateValue: true

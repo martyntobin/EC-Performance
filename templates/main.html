@@ -1,0 +1,232 @@
+{% macro csrf() %}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% endmacro %}
+{% macro field(label, name, kind='text', ac='', placeholder='', val='', maxlen=128, minlen=1) %}
+    <label class="field"><span>{{ label }}</span><span class="input-wrap"><input type="{{ kind }}"
+                                                                                 name="{{ name }}"
+                                                                                 id="f-{{ name }}"
+                                                                                 autocomplete="{{ ac or 'off' }}"
+                                                                                 value="{{ val }}"
+                                                                                 placeholder="{{ placeholder }}"
+                                                                                 minlength="{{ minlen }}"
+                                                                                 maxlength="{{ maxlen }}"
+                                                                                 required>{% if kind == "password" %}<button type="button"
+                                                                                                                             class="peek"
+                                                                                                                             data-peek="{{ name }}"
+                                                                                                                             aria-label="Show {{ label|lower }}">{{ icon("eye") }}</button>{% endif %}</span></label>
+{% endmacro %}
+{% macro icon(id) %}
+    <svg class="icon" aria-hidden="true">
+        <use href="{{ url_for('static',filename='symbols.svg') }}#{{ id }}" />
+    </svg>
+{% endmacro %}
+{% macro orgfield() %}<label class="field"><span>Organisation</span><span class="input-wrap"><select name="org" required><option disabled
+                                                                                                                                 value=""
+                                                                                                                                 {% if not request.form.get('org') %}selected{% endif %}>Select your organisation</option>{% for org in orgs %}<option {% if request.form.get('org')==org %}selected{% endif %}>{{ org }}</option>{% endfor %}</select>{{ icon("chevron") }}</span></label>{% endmacro %}
+{% macro submit(text, ico='') %}<button class="primary"
+                                        type="submit">{% if ico %}{{ icon(ico) }}{% endif %}{{ text }}</button>{% endmacro %}
+{% macro reviewbutton(u, action, label, confirm='') %}<form class="inline"
+                                                            action="{{ url_for('decide',uid=u._id) }}"
+                                                            method="post">{{ csrf() }}<button class="{{ 'small primary' if action in ['approve','reissue','reset'] else 'secondary small' }}"
+                                                                                              name="action"
+                                                                                              value="{{ action }}"
+                                                                                              {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+{% set pagetitles = {'register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access')} %}
+<!DOCTYPE html>
+<html lang="en-GB">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#132b3c">
+        <meta name="description"
+              content="Account access for East Coast performance planning.">
+        <title>{{ pagetitles.get(view,'Account access') }} · East Coast Performance Planning</title>
+        <link rel="icon" href="{{ url_for('static',filename='mark.svg') }}">
+        <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+        <script src="{{ url_for('static',filename='portal.js') }}" defer></script>
+    </head>
+    <body>
+        <a class="skip" href="#content">Skip to content</a>
+        <header>
+            <div class="bar">
+                <a class="brand" href="{{ url_for('workspace') if g.user else '/' }}">
+                <img src="{{ url_for('static',filename='mark.svg') }}"
+                     alt=""
+                     width="43"
+                     height="43"><span>East Coast<small>Performance Planning System</small></span></a>
+                <nav aria-label="Main navigation">{% if g.user %}<a href="{{ url_for('account') }}">My account</a><form class="inline" action="{{ url_for('logout') }}" method="post">{{ csrf() }}<button class="nav-button">Sign out</button></form>{% else %}<a class="help-nav" href="{{ url_for('help_page') }}">{{ icon("help") }} Access help</a>{% endif %}</nav></div></header>
+            <main class="container" id="content">
+                <div class="breadcrumb"><span>East Coast</span>{{ icon("right") }}<span>{{ 'Account access' if not g.user else 'Planning workspace' }}</span>{% if view not in ["register","login","workspace"] %}{{ icon("right") }}<strong>{{ pagetitles[view] }}</strong>{% endif %}</div>
+                {% set wide = view in ['review','account','workspace'] %}
+                <div class="layout {{ 'wide' if wide else '' }}">
+                    {% if not wide %}
+                        <aside class="poster"
+                               aria-label="Illustrated East Coast Main Line route from London to Edinburgh">
+                            <div class="art">
+                                <img src="{{ url_for('static',filename='east-coast.webp') }}"
+                                     alt="Railway poster illustration of an Azuma crossing a stone viaduct">
+                                <div class="poster-title">
+                                    <div class="poster-kicker"><i></i> LONDON – EDINBURGH</div>
+                                    <h2>
+                                        East Coast
+                                        <br>
+                                        Main Line<span>.</span>
+                                    </h2>
+                                </div>
+                            </div>
+                            <div class="route" aria-hidden="true"><div class="route-top"><span>{{ icon("rail") }} EAST COAST ROUTE</span><span>ECML</span></div><div class="stops">{% for code,name in [('KGX','London'),('YRK','York'),('NCL','Newcastle'),('EDB','Edinburgh')] %}<div class="stop"><i></i><b>{{ code }}</b><small>{{ name }}</small></div>{% endfor %}</div></div>
+                        </aside>
+                    {% endif %}
+                    <section class="panel {{ 'workspace-panel' if wide else '' }}"
+                             aria-labelledby="page-title">
+                        {% if error %}<div role="alert"
+                                           class="alert">{{ icon("help") }}<span>{{ error }}</span></div>{% endif %}
+                        {% for message in get_flashed_messages() %}<p role="status"
+                                                                      class="notice">{{ message }}</p>{% endfor %}
+                        {% if view in ["register","login"] %}
+                            <div class="tabs" aria-label="Account access"><a href="/register"
+                                                                             {% if view=='register' %}aria-current="page"{% endif %}>{{ icon("add") }} Request access</a><a href="/login" {% if view=='login' %}aria-current="page"{% endif %}>{{ icon("login") }} Sign in</a></div>
+                        {% endif %}
+                        {% if view == "register" %}
+                            <div class="kicker"><i></i> LNER / NETWORK RAIL</div>
+                            <h1 id="page-title">Request an account</h1>
+                            <p class="intro">Use your work email so an administrator can verify your request to join the East Coast planning workspace.</p>
+                            <form method="post" class="stack">
+                                {{ csrf() }}{{ field('Full name','name','text','name','Enter your full name',request.form.get('name',''),80) }}{{ field('Email address','email','email','email','you@organisation.co.uk',request.form.get('email',''),254) }}{{ orgfield() }}{{ submit('Request access', 'add') }}
+                            </form>
+                            <div class="footnote">{{ icon("shield") }}<span>Once approved, you’ll receive a link to set your password.</span></div>
+                        {% elif view=="login" %}
+                            <div class="kicker"><i></i> LNER / NETWORK RAIL</div>
+                            <h1 id="page-title">Welcome back</h1>
+                            <p class="intro">Sign in to your East Coast performance planning account.</p>
+                            <form method="post" class="stack">
+                                {{ csrf() }}{{ field('Email address','email','email','username','you@organisation.co.uk',request.form.get('email',''),254) }}{{ field('Password', 'password', 'password', 'current-password', 'Enter your password') }}<a class="recover" href="{{ url_for('forgot') }}">Forgotten your password?</a>{{ submit('Sign in', 'login') }}
+                            </form>
+                            <div class="footnote">{{ icon("shield") }}<span>Use the account activated through your approval email.</span></div>
+                        {% elif view=="submitted" %}
+                            <div class="symbol">{{ icon("check") }}</div>
+                            <h1 id="page-title">Request received</h1>
+                            <p class="intro">New requests go to an administrator for review. If approved, you’ll receive a link at the email address you supplied to set your password.</p>
+                            <a class="primary button" href="{{ url_for('login') }}">Back to sign in</a>
+                        {% elif view=="activate" %}
+                            <div class="kicker"><i></i> ACCOUNT SECURITY</div>
+                            <h1 id="page-title">Set your password</h1>
+                            <p class="intro">Choose a password of at least 15 characters to access your account.</p>
+                            <form method="post" class="stack">
+                                {{ csrf() }}<input type="hidden" name="token" value="{{ request.form.get('token', '') }}">{{ field('New password','password','password','new-password',minlen=15) }}{{ field('Confirm password','confirm','password','new-password',minlen=15) }}{{ submit("Save password and sign in") }}
+                            </form>
+                        {% elif view=="forgot" %}
+                            <h1 id="page-title">Reset your password</h1>
+                            <p class="intro">Request a recovery link from an administrator. Use the email address on your account.</p>
+                            <form method="post" class="stack">
+                                {{ csrf() }}{{ field('Email address','email','email','email','you@organisation.co.uk',maxlen=254) }}{{ submit("Request recovery link") }}
+                            </form>
+                            <a class="back" href="/login">Back to sign in</a>
+                        {% elif view=="recovery_requested" %}
+                            <h1 id="page-title">Recovery requested</h1>
+                            <p class="intro">If an active account matches this address, an administrator can now issue a password reset link to its registered email.</p>
+                            <a class="button secondary" href="/login">Back to sign in</a>
+                        {% elif view=="setup" %}
+                            <div class="kicker"><i></i> INITIAL SETUP</div>
+                            <h1 id="page-title">First administrator</h1>
+                            <p class="intro">Use the setup key from the Render service to create the first approver.</p>
+                            <form method="post" class="stack">
+                                {{ csrf() }}{{ field('Setup key', 'key', 'password') }}{{ field('Full name','name','text','name',maxlen=80) }}{{ field('Email address','email','email','email',maxlen=254) }}{{ orgfield() }}{{ field('Password · at least 15 characters','password','password','new-password',minlen=15) }}{{ submit("Create administrator") }}
+                            </form>
+                        {% elif view=="issued" %}
+                            <div class="symbol">{{ icon("mail") }}</div>
+                            <h1 id="page-title">Send the account link</h1>
+                            <p class="intro">Send this one-time link to <strong>{{ recipient }}</strong> from your work mailbox. It expires in 24 hours.</p>
+                            <label class="field">
+                                <span>Private account link</span><input readonly id="issued-link" value="{{ link }}">
+                            </label>
+                            <div class="actions">
+                                <a class="button primary" href="{{ mailto }}">Open email draft</a><button type="button" class="secondary" id="copy">Copy link</button>
+                            </div>
+                            <p class="muted" id="copy-status" role="status"></p>
+                            <a class="back" href="/review">Return to approvals</a>
+                        {% elif view=="invalid_link" or view=="problem" %}
+                            <div class="symbol">{{ icon("help") }}</div>
+                            <h1 id="page-title">{{ title if view=='problem' else 'Link unavailable' }}</h1>
+                            <p class="intro">{{ message if view=='problem' else 'This link has expired or has already been used. Ask the administrator who sent it to issue another one.' }}</p>
+                            <a class="secondary button"
+                               href="{{ '/workspace' if g.user else '/login' }}">{{ 'Back to workspace' if g.user else 'Back to sign in' }}</a>
+                        {% elif view=="help" %}
+                            <div class="kicker"><i></i> ACCOUNT SUPPORT</div>
+                            <h1 id="page-title">Access help</h1>
+                            <p class="intro">Account access is managed by East Coast planning administrators.</p>
+                            <details open>
+                                <summary>How do I get access?</summary>
+                                <p>Submit your name, email address and organisation. An administrator reviews the request and sends an activation link to the address you supplied. Open it within 24 hours to set your password.</p>
+                            </details>
+                            <details>
+                                <summary>My activation link has expired</summary>
+                                <p>Reply to the administrator who sent your link and ask for a new one. Only the latest link will work.</p>
+                            </details>
+                            <details>
+                                <summary>I’ve forgotten my password</summary>
+                                <p><a href="/forgot">Request a password reset</a> using your registered email address. An administrator will review the request.</p>
+                            </details>
+                            <a class="back" href="/register">Request an account</a>
+                        {% elif view=="workspace" %}
+                            <div class="kicker"><i></i> PERFORMANCE PLANNING</div>
+                            <h1 id="page-title">Welcome, {{ g.user.name.split()[0] }}</h1>
+                            <p class="intro">Your account is active. The planning workspace will appear here as the system is developed.</p>
+                            <div class="cards"><a class="account-card" href="/account">{{ icon("user") }}<strong>My account</strong><span>Manage your details and password.</span></a>{% if g.user.role=="admin" %}<a class="account-card" href="/review">{{ icon("shield") }}<strong>Account approvals</strong><span>Review requests and manage access.</span></a>{% endif %}</div>
+                        {% elif view=="account" %}
+                            <a class="back top" href="/workspace">My workspace</a>
+                            <h1 id="page-title">My account</h1>
+                            <div class="account-sections">
+                                <section>
+                                    <h2>Profile</h2>
+                                    <dl>
+                                        <dt>Email address</dt>
+                                        <dd>
+                                            {{ g.user.email }}
+                                        </dd>
+                                        <dt>Organisation</dt>
+                                        <dd>
+                                            {{ g.user.org }}
+                                        </dd>
+                                        <dt>Access</dt>
+                                        <dd>
+                                            {{ 'Administrator' if g.user.role=='admin' else 'Approved member' }}
+                                        </dd>
+                                    </dl>
+                                    <form method="post" class="stack">
+                                        {{ csrf() }}<input type="hidden" name="action" value="name">{{ field('Full name','name','text','name',val=g.user.name,maxlen=80) }}{{ submit("Save name") }}
+                                    </form>
+                                </section>
+                                <section>
+                                    <h2>Change password</h2>
+                                    <form method="post" class="stack">
+                                        {{ csrf() }}<input type="hidden" name="action" value="password">{{ field('Current password', 'current', 'password', 'current-password') }}{{ field('New password · at least 15 characters','password','password','new-password',minlen=15) }}{{ field('Confirm new password','confirm','password','new-password',minlen=15) }}{{ submit("Change password") }}
+                                    </form>
+                                </section>
+                            </div>
+                        {% elif view=="review" %}
+                            <a class="back top" href="/workspace">My workspace</a>
+                            <h1 id="page-title">Account approvals</h1>
+                            <p class="intro">Check the requester’s identity and business need before approving access. Send activation and recovery links only to the registered email address.</p>
+                            <div class="filters">{% for key,label in [('pending','Pending'),('invited','Awaiting activation'),('active','Active'),('recovery','Recovery requests'),('declined','Declined'),('revoked','Revoked')] %}<a href="{{ url_for('review',status=key) }}"
+                                                                                                                                                                                                                                       {% if key==status %}aria-current="page"{% endif %}>{{ label }} <b>{{ counts[key] }}</b></a>{% endfor %}</div>
+                            <div class="directory">{% for u in records %}<article><div><h2>{{ u.name }}</h2><p>{{ u.email }} · {{ u.org }}</p><small>Requested {{ u.created.strftime("%d %b %Y") }}{% if u.role=="admin" %} · Administrator{% endif %}</small></div><div class="actions">
+                                {% if status in ["pending","declined","revoked"] %}{{ reviewbutton(u,'approve','Approve and create link') }}{% endif %}
+                                {% if status=="pending" %}{{ reviewbutton(u,'decline','Decline','Decline this request?') }}{% elif status=="invited" %}{{ reviewbutton(u,'reissue','Reissue link') }}{% elif status=="recovery" and (u.role!="admin" or g.user.owner) %}{{ reviewbutton(u,'reset','Issue recovery link') }}{% endif %}
+                                {% if status in ["active","invited"] and not u.owner and (u.role!="admin" or g.user.owner) %}{{ reviewbutton(u,'revoke','Revoke access','Revoke access and invalidate all sessions?') }}{% endif %}
+                                {% if status=="active" and u.role=="admin" and not u.owner and g.user.owner %}{{ reviewbutton(u,'demote','Remove approver role','Remove permission to approve other users?') }}{% endif %}
+                                {% if status=="active" and u.role!="admin" and g.user.owner %}{{ reviewbutton(u,'promote','Make approver','Allow this person to approve other accounts?') }}{% endif %}
+                            </div></article>{% else %}<div class="empty">{{ icon("check") }}<strong>No accounts in this view</strong></div>{% endfor %}</div>
+                        <div class="actions">{% if number>1 %}<a href="{{ url_for('review',status=status,page=number-1) }}">Previous page</a>{% endif %}{% if more %}<a href="{{ url_for('review',status=status,page=number+1) }}">Next page</a>{% endif %}</div>
+                    {% endif %}
+                </section>
+            </div>
+        </main>
+        <footer>
+            <div class="bar">
+                <div class="partners"><b class="lner">LNER</b><i></i><b class="nr">Network Rail</b></div>
+                <span>East Coast Performance Planning System</span>
+            </div>
+        </footer>
+    </body>
+</html>
