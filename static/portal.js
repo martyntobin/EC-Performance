@@ -79,6 +79,7 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
   let quickRequest;
   let quickOpener;
   let quickSaving = false;
+  let quickChanged = false;
   let quickListScroll = 0;
   async function openQuickView(href, opener, restoreScroll = false) {
     const url = new URL(href, location.href);
@@ -125,7 +126,7 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
     event.preventDefault();
     if (quickSaving) return;
     if (link.hasAttribute('data-quick-create')) quickListScroll = quickBody.scrollTop;
-    openQuickView(link.href, link, link.hasAttribute('data-quick-cancel'));
+    openQuickView(link.getAttribute('href'), link, link.hasAttribute('data-quick-cancel'));
   });
   quickDialog.addEventListener('submit', async event => {
     const saveForm = event.target.closest('[data-quick-save]');
@@ -148,11 +149,12 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
         if (response.redirected) throw new Error('Your session may have expired. Your entries are still shown; open the system in another tab to sign in before retrying.');
         if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const result = await response.json();
+          quickChanged = true;
           await openQuickView(result.return_url, undefined, true);
           const notice = document.createElement('p');
           notice.className = 'notice';
           notice.setAttribute('role', 'status');
-          notice.textContent = 'Milestone saved. Existing period and year filters still apply.';
+          notice.textContent = result.message || 'Milestone saved. Existing period and year filters still apply.';
           quickBody.prepend(notice);
         } else if (response.status === 400) {
           const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -161,7 +163,8 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
           quickBody.replaceChildren(content);
       initialiseMilestoneNotes(quickBody);
           quickBody.scrollTop = 0;
-        } else throw new Error('Saving could not be confirmed. Your entries are still shown. Check the milestone list before retrying to avoid a duplicate.');
+        } else if (response.status === 409) throw new Error('This record has changed. Copy your comment, close and reopen this view, then try again.');
+        else throw new Error('Saving could not be confirmed. Your entries are still shown. Check the record before retrying to avoid a duplicate.');
       } catch (failure) {
         error.textContent = failure.message || 'Saving could not be confirmed. Check the milestone list before retrying.';
         error.hidden = false;
@@ -188,8 +191,31 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) quickDialog.close();
     }
   });
-  quickDialog.addEventListener('close', () => {
+  quickDialog.addEventListener('close', async () => {
     quickRequest?.abort();
     quickOpener?.focus({preventScroll: true});
+    if (!quickChanged) return;
+    quickChanged = false;
+    const chart = document.querySelector('.plan-timeline');
+    if (!chart) return;
+    const openerHref = quickOpener?.getAttribute('href');
+    const restoreFocus = chart.contains(document.activeElement);
+    try {
+      const response = await fetch(location.href, {credentials: 'same-origin'});
+      if (!response.ok || response.redirected) throw new Error('Unavailable');
+      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const updated = doc.querySelector('.plan-timeline');
+      if (!updated) throw new Error('Unavailable');
+      chart.replaceWith(updated);
+      if (restoreFocus && !quickDialog.open) {
+        [...updated.querySelectorAll('a')].find(a => a.getAttribute('href') === openerHref)?.focus({preventScroll: true});
+      }
+    } catch {
+      const notice = document.createElement('p');
+      notice.className = 'notice';
+      notice.setAttribute('role', 'status');
+      notice.textContent = 'Your change was saved. Refresh this page to update the timeline.';
+      chart.prepend(notice);
+    }
   });
 }

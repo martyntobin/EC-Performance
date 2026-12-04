@@ -14,6 +14,7 @@ from bson import ObjectId
 from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template
 from pymongo import ReturnDocument
 
+from plan_timeline import build_timeline
 from hierarchy import HierarchyError
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
@@ -396,7 +397,8 @@ def register_planning(app, db, hierarchy, protected, page):
         record = decorate(get_record(rid))
         linked = [decorate(r) for r in records.find({'plan_id': rid, 'archived': False}).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
-        return render('detail', title=record['title'], record=record, linked=linked, parent=parent)
+        return render('detail', title=record['title'], record=record, linked=linked, parent=parent,
+                      plan_timeline=build_timeline(record, linked, list(periods.find()), today()) if record['kind']=='plan' else None)
 
     @bp.route('/planning/record/<rid>/quick-add-milestone', methods=['GET', 'POST'])
     @editor
@@ -527,6 +529,8 @@ def register_planning(app, db, hierarchy, protected, page):
         if not records.update_one({'_id': rid, 'revision': revision, 'archived': False}, {'$set': {'updated': stamp()}, '$inc': {'revision': 1},
                     '$push': {'comments': {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': body}, 'history': event('Comment added')}}).matched_count:
             abort(409)
+        if request.args.get('fragment') == '1':
+            return {'saved': True, 'return_url': url_for('planning.quick', rid=rid, section='notes'), 'message': 'Comment added.'}
         return redirect(url_for('planning.detail', rid=rid), 303)
 
     @bp.post('/planning/record/<rid>/archive')
