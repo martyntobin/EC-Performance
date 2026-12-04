@@ -26,6 +26,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from hierarchy import Hierarchy, HierarchyError, LABELS
+from reporting import register_reporting
 from planning import register_planning
 from assignments import Assignments
 
@@ -678,4 +679,5 @@ def create_app(config=None, database=None):
 
         app.register_error_handler(code, handler)
     register_planning(app, database, hierarchy, protected, page)
+    register_reporting(app, database, protected)
     return app
