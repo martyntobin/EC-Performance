@@ -55,3 +55,75 @@ document.querySelectorAll('[data-hierarchy]').forEach(group => {
 });
 document.querySelectorAll('[data-print]').forEach(button => button.addEventListener('click', () => window.print()));
 document.querySelectorAll('.app-nav a').forEach(link => { if (link.pathname === location.pathname || (link.pathname === '/workspace' && location.pathname === '/planning')) link.setAttribute('aria-current', 'page'); });
+
+// Native dialog keeps keyboard focus inside the quick view and Escape closes it.
+const quickDialog = document.getElementById('quick-view-dialog');
+if (quickDialog && typeof quickDialog.showModal === 'function') {
+  const quickBody = document.getElementById('quick-view-content');
+  const quickHeading = document.getElementById('quick-view-heading');
+  let quickRequest;
+  let quickOpener;
+  async function openQuickView(href, opener) {
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin) return;
+    if (!quickDialog.open) {
+      quickOpener = opener;
+      quickDialog.showModal();
+    }
+    quickRequest?.abort();
+    const controller = new AbortController();
+    quickRequest = controller;
+    quickHeading.textContent = 'Loading quick view…';
+    quickBody.textContent = 'Loading…';
+    quickBody.setAttribute('aria-busy', 'true');
+    url.searchParams.set('fragment', '1');
+    try {
+      const response = await fetch(url, {signal: controller.signal, credentials: 'same-origin'});
+      if (!response.ok || response.redirected) throw new Error('Unavailable');
+      const documentFragment = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const content = documentFragment.querySelector('.quick-view');
+      if (!content) throw new Error('Unavailable');
+      if (controller.signal.aborted) return;
+      quickHeading.textContent = content.dataset.quickTitle;
+      quickBody.replaceChildren(content);
+      quickBody.scrollTop = 0;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      quickHeading.textContent = 'Quick view unavailable';
+      const message = document.createElement('p');
+      message.textContent = 'The record could not be loaded. Your session may have expired.';
+      const link = document.createElement('a');
+      url.searchParams.delete('fragment');
+      link.href = url.href;
+      link.textContent = 'Open this view in a full page';
+      quickBody.replaceChildren(message, link);
+    } finally {
+      if (quickRequest === controller) quickBody.removeAttribute('aria-busy');
+    }
+  }
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[data-quick-view]');
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openQuickView(link.href, link);
+  });
+  quickDialog.addEventListener('submit', event => {
+    const form = event.target.closest('[data-quick-filter]');
+    if (!form) return;
+    event.preventDefault();
+    const url = new URL(form.action);
+    new FormData(form).forEach((value, key) => { if (value) url.searchParams.set(key, value); });
+    openQuickView(url.href);
+  });
+  quickDialog.querySelector('[data-quick-close]').addEventListener('click', () => quickDialog.close());
+  quickDialog.addEventListener('click', event => {
+    if (event.target === quickDialog) {
+      const rect = quickDialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) quickDialog.close();
+    }
+  });
+  quickDialog.addEventListener('close', () => {
+    quickRequest?.abort();
+    quickOpener?.focus({preventScroll: true});
+  });
+}

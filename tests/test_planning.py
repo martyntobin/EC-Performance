@@ -161,3 +161,28 @@ def test_action_owner_classification_and_xss(env):
     page=get(c,'/planning/record/'+a['_id']).data
     assert b'<script>alert(1)</script>' not in page
     assert b'&lt;script&gt;' in page
+
+
+def test_plan_quick_views_are_scoped_and_permission_checked(env):
+    app,db=env;c=owner(app)
+    p=create(c,db,'plan',title='Selected plan')
+    other=create(c,db,'plan',title='Other plan')
+    m=create(c,db,'milestone',title='Visible milestone',plan_id=p['_id'],period_id='2027-P09',status='Delayed')
+    create(c,db,'milestone',title='Hidden other milestone',plan_id=other['_id'],period_id='2027-P09',status='Delayed')
+    root='/planning/record/'+p['_id']+'/quick/'
+    response=get(c,root+'milestone?fragment=1')
+    assert response.status_code==200 and b'Visible milestone' in response.data
+    assert b'Hidden other milestone' not in response.data and b'<html' not in response.data
+    assert b'Visible milestone' not in get(c,root+'milestone?fragment=1&period=8').data
+    assert b'Visible milestone' in get(c,root+'milestone?fragment=1&period=9&year=2027').data
+    assert get(c,root+'milestone?period=14').status_code==400
+    for section in ['milestone','risk','action','notes','audit','details']:
+        assert get(c,root+section).status_code==200
+        assert get(c,root+section+'?fragment=1').status_code==200
+    assert get(app.test_client(),root+'milestone?fragment=1').status_code==302
+    member,user=request_member(app,db);activate(member,issue(c,user['_id']))
+    db.users.update_one({'_id':user['_id']},{'$set':{'role':'viewer'}})
+    html=get(member,root+'milestone?fragment=1').data
+    assert b'Visible milestone' in html and b'>Update</a>' not in html and b'Add milestone' not in html
+    assert get(member,'/planning/record/'+m['_id']+'/quick/details?fragment=1').status_code==200
+    assert get(member,'/planning/record/'+m['_id']+'/quick/milestone').status_code==404

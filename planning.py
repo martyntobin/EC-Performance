@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlencode
 from zoneinfo import ZoneInfo
 
 from bson import ObjectId
-from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for
+from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template
 from pymongo import ReturnDocument
 
 from hierarchy import HierarchyError
@@ -380,6 +380,36 @@ def register_planning(app, db, hierarchy, protected, page):
         linked = [decorate(r) for r in records.find({'plan_id': rid, 'archived': False}).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent)
+
+    @bp.get('/planning/record/<rid>/quick/<section>')
+    @protected
+    def quick(rid, section):
+        record = decorate(get_record(rid))
+        if section not in ('milestone', 'risk', 'action', 'notes', 'audit', 'details'):
+            abort(404)
+        if section in ('milestone', 'risk', 'action') and record['kind'] != 'plan':
+            abort(404)
+        query = {'plan_id': rid, 'kind': section, 'archived': False}
+        year = request.args.get('year', '', type=str)
+        period_number = request.args.get('period', '', type=str)
+        if section == 'milestone' and (year or period_number):
+            try:
+                pq = {}
+                if year:
+                    pq['year'] = number(year, 2000, 2100)
+                if period_number:
+                    pq['number'] = number(period_number, 1, 13)
+            except ValueError:
+                abort(400)
+            query['period_id'] = {'$in': [p['_id'] for p in periods.find(pq)]}
+        items = [decorate(r) for r in records.find(query).sort([('period_id', 1), ('due_date', 1), ('title', 1)])] if section in ('milestone', 'risk', 'action') else []
+        labels = {'milestone': 'Milestones', 'risk': 'Risks', 'action': 'Actions', 'notes': 'Notes', 'audit': 'Audit history', 'details': record['kind'].capitalize()}
+        kwargs = dict(title=labels[section] + ' · ' + record['title'], record=record, items=items,
+                      quick_section=section, quick_label=labels[section],
+                      period_map={p['_id']: p for p in periods.find()})
+        if request.args.get('fragment') == '1':
+            return render_template('quick_view.html', **context(**kwargs))
+        return render('quick', **kwargs)
 
     @bp.post('/planning/record/<rid>/comment')
     @editor

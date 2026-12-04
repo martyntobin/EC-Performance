@@ -49,8 +49,8 @@
         <meta name="description"
               content="Account access for East Coast performance planning.">
         <title>{{ pagetitles.get(view,'Account access') }} · East Coast Performance Planning</title>
-        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-planning-v2') }}">
-        <script src="{{ url_for('static',filename='portal.js',v='20261204-planning-v2') }}" defer></script>
+        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261204-quickviews') }}">
+        <script src="{{ url_for('static',filename='portal.js',v='20261204-quickviews') }}" defer></script>
     </head>
     <body>
         <a class="skip" href="#content">Skip to content</a>
@@ -214,6 +214,7 @@
                 </section>
             </div>
         </main>
+        {% if g.user %}<dialog id="quick-view-dialog" aria-labelledby="quick-view-heading"><div class="quick-dialog-bar"><h2 id="quick-view-heading">Plan quick view</h2><button type="button" class="secondary" data-quick-close aria-label="Close quick view">Close ×</button></div><div id="quick-view-content" aria-live="polite"></div></dialog>{% endif %}
         <footer>
             <div class="bar">
                 <div class="partners"><img class="partner-lner" src="{{ url_for('static',filename='lner-logo.png') }}" alt="LNER — London North Eastern Railway"><i aria-hidden="true"></i><img class="partner-nr" src="{{ url_for('static',filename='network-rail-logo.png') }}" alt="Network Rail"></div>
