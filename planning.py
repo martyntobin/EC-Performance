@@ -27,7 +27,7 @@ TEXT_FIELDS = {
     'action': [('description', 'Action detail')],
     'opportunity': [('problem', 'Problem statement'), ('proposal', 'Proposed solution'), ('source', 'Source'), ('impact', 'Impact area')],
 }
-LOOKUPS = {'forum': 'Forums', 'flag': 'Plan flags', 'link': 'Reporting links'}
+LOOKUPS = {'system_model': 'System Performance Model', 'forum': 'Forums', 'flag': 'Plan flags', 'link': 'Reporting links'}
 OPPORTUNITY_STATUSES = ('New', 'Under review', 'Accepted', 'Not progressing', 'Delivered')
 RULE_LABELS = {'plan_red_pct': 'Plans: Red when red milestones exceed (%)', 'plan_amber_pct': 'Plans: Amber when red + amber milestones exceed (%)',
  'risk_red_pct': 'Risks: Red when red risks exceed (%)', 'risk_amber_pct': 'Risks: Amber when amber risks exceed (%)',
@@ -169,7 +169,8 @@ def register_planning(app, db, hierarchy, protected, page):
         return dict(kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
                     periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
                     can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
-                    lookup_items=list(lookups.find({'active': True}).sort('name', 1)), text_fields=TEXT_FIELDS,
+                    lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
+                    system_models=list(lookups.find({'kind': 'system_model'}).sort('name', 1)), text_fields=TEXT_FIELDS,
                     milestone_statuses=MILESTONE_STATUSES, opportunity_statuses=OPPORTUNITY_STATUSES,
                     assignment_email_ready=assignments.ready(), **kwargs)
 
@@ -186,6 +187,11 @@ def register_planning(app, db, hierarchy, protected, page):
     def decorate(record, pids=None, config=None):
         r = dict(record)
         config = config or rules()
+        model_source = r if r['kind'] == 'plan' else (records.find_one({'_id': r.get('plan_id'), 'kind': 'plan'}) or {})
+        r['system_model_id'] = model_source.get('system_model_id', '')
+        model = lookups.find_one({'_id': r['system_model_id'], 'kind': 'system_model'}) if r['system_model_id'] else None
+        r['system_model_name'] = model['name'] if model else 'Unclassified'
+
         if r['kind'] == 'plan':
             ms = list(records.find({'kind': 'milestone', 'plan_id': r['_id'], 'archived': False}))
             r['rag'] = individual_plan(ms, pids if pids is not None else period_context()[2])
@@ -264,6 +270,8 @@ def register_planning(app, db, hierarchy, protected, page):
             query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
         if request.args.get('plan_id'):
             query['plan_id'] = request.args['plan_id']
+        if kind == 'plan' and request.args.get('system_model_id'):
+            query['system_model_id'] = request.args['system_model_id']
         count = records.count_documents(query)
         index = max(1, min(request.args.get('page', 1, type=int), 100000))
         data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
@@ -279,6 +287,12 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind == 'plan':
             value.update(hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id')))
             value['sketch_url'] = clean_url(value['sketch_url'])
+            model_id = form.get('system_model_id', old.get('system_model_id', '') if old else '')
+            model = lookups.find_one({'_id': model_id, 'kind': 'system_model'}) if model_id else None
+            if model_id and (not model or (not model['active'] and (not old or old.get('system_model_id') != model_id))):
+                raise ValueError('Select an active System Performance Model category.')
+            value['system_model_id'] = model_id
+
             for key in ('accountable_id', 'responsible_id', 'lead_id'):
                 value.update(assignments.resolve(form, key))
             value['flags'] = form.getlist('flags')
@@ -558,6 +572,9 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(404)
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
         query = {**scope_query(request.args), 'kind': kind}
+        fields += ['system_model_id', 'system_model_name']
+        if kind == 'plan' and request.args.get('system_model_id'):
+            query['system_model_id'] = request.args['system_model_id']
         rows = [fields]
         for record in records.find(query).sort('title', 1):
             data = decorate(record)
@@ -613,15 +630,15 @@ def register_planning(app, db, hierarchy, protected, page):
         if request.args.get('format') == 'json':
             return Response(json.dumps(report, default=str, indent=2), mimetype='application/json', headers={'Content-Disposition': f'attachment; filename="pbr-{rid}.json"'})
         if request.args.get('format') == 'csv':
-            rows = [['Record', 'Title', 'Status', 'RAG', 'Organisation', 'Function', 'Sub-function']]
-            rows.extend([[r['kind'], r['title'], r.get('status',''), r.get('rag',''),r.get('org',''),r.get('function',''),r.get('subfunction','')] for r in report['snapshot']])
+            rows = [['Record', 'Title', 'Status', 'RAG', 'Organisation', 'Function', 'Sub-function', 'System Performance Model']]
+            rows.extend([[r['kind'], r['title'], r.get('status',''), r.get('rag',''),r.get('org',''),r.get('function',''),r.get('subfunction',''),r.get('system_model_name','Unclassified')] for r in report['snapshot']])
             return csv_response(rows, f'pbr-{rid}.csv')
         return render('report', title='Period business review', report=report, card=report['card'])
 
     @bp.route('/planning/settings/<section>', methods=['GET', 'POST'])
     @protected(admin=True)
     def config(section):
-        if section not in ('rag', 'periods', 'forum', 'flag', 'link', 'people', 'email', 'overview'):
+        if section not in ('rag', 'periods', 'forum', 'flag', 'link', 'system_model', 'people', 'email', 'overview'):
             abort(404)
         error = None
         if request.method == 'POST':

@@ -223,3 +223,24 @@ def test_simplified_milestone_edit_keeps_details_and_audit(env):
     assert post(c,path,{**data,'comment':'Stale write'}).status_code==400
     html=get(c,'/planning/record/'+m['_id']+'/edit').data
     assert b'name="org_id"' not in html and b'name="external_owner"' not in html
+
+
+def test_system_model_classification_and_exports(env):
+    app, db = env
+    c = owner(app)
+    assert post(c, '/planning/settings/system_model', {'name':'Test category', 'active':'yes'}).status_code == 303
+    category = db.planning_lookups.find_one({'kind':'system_model'})
+    p = create(c, db, 'plan', title='Classified plan', system_model_id=category['_id'])
+    create(c, db, 'plan', title='Unclassified plan')
+    action = create(c, db, 'action', plan_id=p['_id'], due_date='2027-03-01', status='Open')
+    filtered = get(c, '/planning/plan?system_model_id='+category['_id']).data
+    assert b'Classified plan' in filtered and b'Unclassified plan' not in filtered
+    export = get(c, '/planning/plan/export?system_model_id='+category['_id']).data
+    assert b'Test category' in export and b'Unclassified plan' not in export
+    assert b'Test category' in get(c, '/planning/action/export').data
+    assert post(c, '/planning/plan/new', {'title':'Invalid', **MEMBERSHIP, 'system_model_id':'missing'}).status_code == 400
+    db.planning_lookups.update_one({'_id':category['_id']}, {'$set':{'active':False}})
+    assert post(c, '/planning/plan/new', {'title':'Inactive', **MEMBERSHIP, 'system_model_id':category['_id']}).status_code == 400
+    url = '/planning/record/'+p['_id']+'/edit'
+    assert post(c, url, {'title':'Retained category', **MEMBERSHIP, 'revision':p['revision'], 'system_model_id':category['_id']}).status_code == 303
+    assert b'Test category' in get(c, '/planning/record/'+p['_id']).data
