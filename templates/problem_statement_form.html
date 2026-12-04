@@ -1,7 +1,7 @@
 <p class="intro">Describe the problem, supporting evidence and expected impact. Required fields are marked *.</p>
 <form method="post" class="planning-form">{{ csrf() }}{% if record %}<input type="hidden" name="revision" value="{{ values.get('revision',record.revision) }}">{% endif %}
 <section class="form-section"><h2>Problem details</h2>
-<label class="field"><span>WSM Area *</span><select name="wsm_area" required><option value="">Select area</option>{% for name in wsm_models %}<option {% if values.get('wsm_area')==name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+<label class="field"><span>Whole System Performance Model Category *</span><select name="wsm_area" required><option value="">Select area</option>{% for name in wsm_models %}<option {% if values.get('wsm_area')==name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
 <label class="field"><span>LDG Area *</span><select name="ldg_area" required><option value="">Select area</option>{% for name in ldg_areas %}<option {% if values.get('ldg_area')==name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
 {{ input('title','Problem title *',required=true,value=values.get('title',''),maxlen=200) }}
 <label class="field"><span>Organisation *</span><select name="source_organisation" required><option value="">Select organisation</option>{% for name in problem_orgs %}<option {% if values.get('source_organisation')==name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>

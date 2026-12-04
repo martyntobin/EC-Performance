@@ -39,7 +39,7 @@ def test_problem_validation_and_conversion(env):
     assert db.planning_records.count_documents({'kind':'plan'})==1
     assert get(c,'/planning/record/'+problem['_id']+'/edit').status_code==409
     listing=get(c,'/planning/opportunity').data
-    assert b'Problem Statements' in listing and b'View plan' in listing and b'Reviewer' in listing
+    assert b'Problem Statements' in listing and b'View linked plan' in listing and b'Reviewer' in listing
     member,user=request_member(app,db);activate(member,issue(c,user['_id']))
     db.users.update_one({'_id':user['_id']},{'$set':{'role':'viewer'}})
     assert get(member,url).status_code==403
@@ -62,3 +62,28 @@ def test_conversion_recovers_after_insert_failure(env,monkeypatch):
     assert post(c,url,form).status_code==303
     assert db.planning_records.count_documents({'kind':'plan'})==1
     assert db.planning_records.find_one({'_id':problem['_id']})['status']=='Closed'
+
+
+def test_problem_status_and_area_filters(env):
+    app,db=env;c=owner(app)
+    problem=create(c,db,'opportunity',**DATA)
+    create(c,db,'opportunity',**{**DATA,'title':'Fleet issue','wsm_area':'Fleet','ldg_area':'Kings Cross to Stoke (South)'})
+    listing='/planning/opportunity'
+    page=get(c,listing+'?wsm_area=Ops+Plan&ldg_area=Whole+Route')
+    assert b'Improve dispatch' in page.data and b'Fleet issue' not in page.data
+    assert b'Whole System Performance Model Category' in page.data
+    url='/planning/problem/'+problem['_id']+'/status'
+    def change(status,rev):
+        return post(c,url,{'status':status,'revision':rev},form=listing)
+    assert change('Invalid',1).status_code==400
+    assert change('Hold',1).status_code==303
+    assert change('Reject',1).status_code==409
+    assert change('Reject',2).status_code==303
+    assert get(c,'/planning/problem/'+problem['_id']+'/create-plan').status_code==409
+    assert change('Open',3).status_code==303
+    source=db.planning_records.find_one({'_id':problem['_id']})
+    assert source['status']=='Open' and source['history'][-1]['after']['status']=='Open'
+    db.planning_records.update_one({'_id':problem['_id']},{'$set':{'conversion_pending':{'_id':'pending'}}})
+    assert change('Hold',4).status_code==409
+    csv=get(c,listing+'/export?wsm_area=Ops+Plan').data
+    assert b'Improve dispatch' in csv and b'Fleet issue' not in csv

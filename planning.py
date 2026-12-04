@@ -274,6 +274,9 @@ def register_planning(app, db, hierarchy, protected, page):
             query['plan_id'] = request.args['plan_id']
         if kind == 'plan' and request.args.get('system_model_id'):
             query['system_model_id'] = request.args['system_model_id']
+        if kind == 'opportunity':
+            for key in ('wsm_area', 'ldg_area'):
+                if request.args.get(key): query[key] = request.args[key]
         count = records.count_documents(query)
         index = max(1, min(request.args.get('page', 1, type=int), 100000))
         data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
@@ -391,13 +394,34 @@ def register_planning(app, db, hierarchy, protected, page):
                 return form_page(kind, error=str(exc)), 400
         return form_page(kind)
 
+    @bp.post('/planning/problem/<rid>/status')
+    @editor
+    def problem_status(rid):
+        source = get_record(rid, 'opportunity')
+        status = request.form.get('status')
+        if status not in ('Open', 'Hold', 'Reject'): abort(400)
+        if source['archived'] or source.get('plan_id') or source.get('conversion_pending') or source.get('status') == 'Closed':
+            abort(409)
+        try:
+            revision = number(request.form.get('revision'), 1, 2147483647)
+        except ValueError:
+            abort(400)
+        if not records.update_one({'_id':rid, 'revision':revision, 'archived':False,
+            'conversion_pending':{'$exists':False}, 'plan_id':{'$in':[None,'']}},
+            {'$set':{'status':status,'updated':stamp()}, '$inc':{'revision':1},
+             '$push':{'history':event('Status changed', before={'status':source.get('status')}, after={'status':status})}}).matched_count:
+            abort(409)
+        flash('Problem statement status updated to ' + status + '.')
+        return redirect(url_for('planning.listing',kind='opportunity',
+            wsm_area=request.form.get('wsm_area',''),ldg_area=request.form.get('ldg_area','')),303)
+
     @bp.route('/planning/problem/<rid>/create-plan', methods=['GET','POST'])
     @editor
     def problem_to_plan(rid):
         source = get_record(rid, 'opportunity')
         if source.get('plan_id'):
             return redirect(url_for('planning.detail', rid=source['plan_id']),303)
-        if source['archived'] or source.get('status')=='Closed': abort(409)
+        if source['archived'] or source.get('status') in ('Closed', 'Reject'): abort(409)
         error = None
         model = lookups.find_one({'kind':'system_model','name':WSM_MODELS.get(source.get('wsm_area')), 'active':True})
         description = source.get('problem','')
@@ -640,6 +664,9 @@ def register_planning(app, db, hierarchy, protected, page):
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
         query = {**scope_query(request.args), 'kind': kind}
         fields += ['system_model_id', 'system_model_name', 'source_problem_id']
+        if kind == 'opportunity':
+            for key in ('wsm_area','ldg_area'):
+                if request.args.get(key): query[key] = request.args[key]
         if kind=='opportunity': fields += ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','effort_score'] + [k for k,_ in IMPACT_FIELDS]
         if kind == 'plan' and request.args.get('system_model_id'):
             query['system_model_id'] = request.args['system_model_id']
