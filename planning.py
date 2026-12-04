@@ -174,6 +174,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
                     system_models=list(lookups.find({'kind': 'system_model'}).sort('name', 1)), text_fields=TEXT_FIELDS,
                     milestone_statuses=MILESTONE_STATUSES, opportunity_statuses=OPPORTUNITY_STATUSES,
+                    problem_statuses=['Open','Hold','Reject','Closed'] + sorted(set(records.distinct('status',{'kind':'opportunity'})) - {'Open','Hold','Reject','Closed'}),
                     assignment_email_ready=assignments.ready(), wsm_models=WSM_MODELS, ldg_areas=LDG_AREAS, problem_orgs=ORGANISATIONS, impact_levels=IMPACTS, impact_fields=IMPACT_FIELDS, **kwargs)
 
     def render(screen, **kwargs):
@@ -258,7 +259,7 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(404)
         if kind == 'milestone':
             return redirect(url_for('planning.listing', kind='plan'), 302)
-        query = scope_query(request.args)
+        query = scope_query({} if kind == 'opportunity' else request.args)
         query['kind'] = kind
         if request.args.get('archived') == '1':
             query['archived'] = True
@@ -276,7 +277,7 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind == 'plan' and request.args.get('system_model_id'):
             query['system_model_id'] = request.args['system_model_id']
         if kind == 'opportunity':
-            for key in ('wsm_area', 'ldg_area'):
+            for key in ('wsm_area', 'ldg_area', 'status'):
                 if request.args.get(key): query[key] = request.args[key]
         count = records.count_documents(query)
         index = max(1, min(request.args.get('page', 1, type=int), 100000))
@@ -464,7 +465,7 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(409)
         flash('Problem statement status updated to ' + status + '.')
         return redirect(url_for('planning.listing',kind='opportunity',
-            wsm_area=request.form.get('wsm_area',''),ldg_area=request.form.get('ldg_area','')),303)
+            wsm_area=request.form.get('wsm_area',''),ldg_area=request.form.get('ldg_area',''),status=request.form.get('filter_status','')),303)
 
     @bp.route('/planning/problem/<rid>/create-plan', methods=['GET','POST'])
     @editor
@@ -714,10 +715,10 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind not in KINDS:
             abort(404)
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
-        query = {**scope_query(request.args), 'kind': kind}
+        query = {**scope_query({} if kind == 'opportunity' else request.args), 'kind': kind}
         fields += ['system_model_id', 'system_model_name', 'source_problem_id']
         if kind == 'opportunity':
-            for key in ('wsm_area','ldg_area'):
+            for key in ('wsm_area','ldg_area','status'):
                 if request.args.get(key): query[key] = request.args[key]
         if kind=='opportunity': fields += ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','effort_score'] + [k for k,_ in IMPACT_FIELDS]
         if kind == 'plan' and request.args.get('system_model_id'):

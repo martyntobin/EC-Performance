@@ -77,6 +77,15 @@ def test_problem_status_and_area_filters(env):
         return post(c,url,{'status':status,'revision':rev},form=listing)
     assert change('Invalid',1).status_code==400
     assert change('Hold',1).status_code==303
+    filtered=get(c,listing+'?status=Hold&org_id=removed-filter').data
+    assert b'Improve dispatch' in filtered and b'Fleet issue' not in filtered
+    assert b'<select name="org_id"' not in filtered
+    assert b'<select name="function_id"' not in filtered
+    assert b'<select name="subfunction_id"' not in filtered
+    assert b'<select name="status"' in filtered
+    export=get(c,listing+'/export?status=Hold').data
+    assert b'Improve dispatch' in export and b'Fleet issue' not in export
+
     assert change('Reject',1).status_code==409
     assert change('Reject',2).status_code==303
     assert get(c,'/planning/problem/'+problem['_id']+'/create-plan').status_code==409
