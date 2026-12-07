@@ -1,0 +1,6 @@
+<p class="intro">Export the plans subscribed to e-SIP or edison.365 as an Excel workbook.</p>
+<section class="work-card"><h2>Subscription report</h2><p><strong>Plan summary:</strong> current details of all plans currently subscribed to your selected output, including archived plans.</p><p><strong>Changes:</strong> recorded user and automatic changes during your selected dates, including linked milestones, risks and actions. Both dates are included, using UK time. Plans with no changes still appear in the summary.</p><p>Subscription selection is based on the current flags, not historical subscription membership. This downloads a workbook; it does not send data to either system.</p>
+<form method="post" class="stack">{{ csrf() }}
+<label class="field"><span>Report output</span><select name="system" required>{% for key,label in subscription_systems.items() %}<option value="{{ key }}" {% if values.get('system')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<div class="two-cols">{{ input('from_date','Changes from','date',true,values.get('from_date','')) }}{{ input('to_date','Changes to','date',true,values.get('to_date','')) }}</div>
+<button class="primary">Download Excel report</button></form></section>

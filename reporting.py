@@ -9,6 +9,7 @@ from flask import Blueprint, Response, abort, g, jsonify, render_template, reque
 from scoring import DEFAULT_RULES, MILESTONE_RAG, OVERDUE, action_rag, individual_plan, overdue_milestone, risk_rag
 
 FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision', 'source_problem_id', 'wsm_area', 'ldg_area', 'source_organisation', 'raised_by', 'date_raised', 'right_time_impact', 't3_impact', 'cancellations_impact', 'customer_impact', 'reputation_impact', 'effort_score')
+FIELDS += ('subscribe_esip','subscribe_edison365')
 FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period')
 
 

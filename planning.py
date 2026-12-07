@@ -17,6 +17,7 @@ from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
 from audit_display import format_history
+from subscription_reports import SYSTEMS as SUBSCRIPTION_SYSTEMS, workbook as subscription_workbook
 from milestone_schedule import baseline, schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
@@ -170,7 +171,7 @@ def register_planning(app, db, hierarchy, protected, page):
     def context(**kwargs):
         people = list(db.users.find({'status': 'active'}, {'name': 1, 'email': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
         ps, current, ids = period_context()
-        return dict(schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
+        return dict(subscription_systems=SUBSCRIPTION_SYSTEMS, schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
                     periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
                     can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
@@ -695,7 +696,7 @@ def register_planning(app, db, hierarchy, protected, page):
         except ValueError:
             abort(400)
         if not records.update_one({'_id': rid, 'revision': revision, 'archived': False}, {'$set': {'updated': stamp()}, '$inc': {'revision': 1},
-                    '$push': {'comments': {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': body}, 'history': event('Comment added')}}).matched_count:
+                    '$push': {'comments': {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': body}, 'history': event('Comment added',message=body)}}).matched_count:
             abort(409)
         if request.args.get('fragment') == '1':
             return {'saved': True, 'return_url': url_for('planning.quick', rid=rid, section='notes'), 'message': 'Comment added.'}
@@ -740,6 +741,50 @@ def register_planning(app, db, hierarchy, protected, page):
             data = decorate(record)
             rows.append([data.get(k, '') for k in fields])
         return csv_response(rows, f'east-coast-{kind}.csv')
+
+    @bp.post('/planning/plan/<rid>/subscription')
+    @editor
+    def subscription(rid):
+        plan = get_record(rid,'plan')
+        if plan['archived']: abort(409)
+        system = request.form.get('system')
+        enabled = request.form.get('enabled')
+        if system not in SUBSCRIPTION_SYSTEMS or enabled not in ('0','1'): abort(400)
+        try: revision=number(request.form.get('revision'),1,2147483647)
+        except ValueError: abort(400)
+        field='subscribe_'+system
+        value=enabled=='1'
+        if plan['revision']!=revision: abort(409)
+        if bool(plan.get(field)) != value:
+            if not records.update_one({'_id':rid,'revision':revision,'archived':False},
+                {'$set':{field:value,'updated':stamp()},'$inc':{'revision':1},
+                 '$push':{'history':event('Report subscription changed',
+                     before={field:bool(plan.get(field))},after={field:value})}}).matched_count: abort(409)
+        flash(SUBSCRIPTION_SYSTEMS[system] + (' subscription enabled.' if value else ' subscription removed.'))
+        return redirect(url_for('planning.detail',rid=rid),303)
+
+    @bp.route('/planning/subscription-reports', methods=['GET','POST'])
+    @protected
+    def subscription_reports():
+        error=None
+        values=request.form if request.method=='POST' else {
+            'system':'esip','from_date':(today()-timedelta(days=30)).isoformat(),'to_date':today().isoformat()}
+        if request.method=='POST':
+            try:
+                system=request.form.get('system')
+                if system not in SUBSCRIPTION_SYSTEMS: raise ValueError('Select e-SIP or edison.365.')
+                first=date.fromisoformat(iso_date(request.form,'from_date','Start date'))
+                last=date.fromisoformat(iso_date(request.form,'to_date','End date'))
+                if last < first: raise ValueError('End date must be on or after start date.')
+                start=datetime.combine(first,datetime.min.time(),ZoneInfo('Europe/London'))
+                end=datetime.combine(last+timedelta(days=1),datetime.min.time(),ZoneInfo('Europe/London'))
+                plans=list(records.find({'kind':'plan','subscribe_'+system:True}).sort('title',1))
+                data=subscription_workbook(db,plans,system,start,end,decorate)
+                return Response(data,mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Content-Disposition':f'attachment; filename="{system}-plans-{first}-{last}.xlsx"'})
+            except (ValueError,OverflowError) as exc:
+                error=str(exc)
+        return render('subscription_reports',title='Reports',values=values,error=error),400 if error else 200
 
     @bp.route('/planning/reports', methods=['GET', 'POST'])
     @protected
