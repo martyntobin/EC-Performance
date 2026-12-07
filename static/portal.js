@@ -1,3 +1,37 @@
+document.documentElement.classList.add('portal-js');
+const planningMenu = document.querySelector('.planning-menu-toggle');
+const planningNav = document.getElementById('planning-navigation');
+if (planningMenu && planningNav) {
+  planningMenu.addEventListener('click', () => {
+    const open=planningMenu.getAttribute('aria-expanded')!=='true';
+    planningMenu.setAttribute('aria-expanded',String(open));
+    planningNav.classList.toggle('is-open',open);
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && planningNav.classList.contains('is-open')){
+      planningNav.classList.remove('is-open');
+      planningMenu.setAttribute('aria-expanded','false');
+      planningMenu.focus();
+    }
+  });
+}
+function initialiseResponsiveTables(root) {
+  root.querySelectorAll('table.records-table').forEach(table=>{
+    const headers=[...table.querySelectorAll('thead th')].map(th=>th.textContent.trim());
+    table.querySelectorAll('tbody tr').forEach(row=>{
+      [...row.children].forEach((cell,index)=>{
+        if(cell.colSpan===1)cell.dataset.label=headers[index] || '';
+      });
+    });
+    table.classList.add('mobile-card-table');
+    table.closest('.table-wrap')?.classList.add('has-mobile-cards');
+  });
+  root.querySelectorAll('.table-wrap:not(.has-mobile-cards)').forEach(wrap=>{
+    wrap.tabIndex=0;wrap.setAttribute('role','region');
+    if(!wrap.hasAttribute('aria-label'))wrap.setAttribute('aria-label','Data table; scroll horizontally for more columns');
+  });
+}
+initialiseResponsiveTables(document);
 function initialiseMilestoneNotes(root) {
   root.querySelectorAll('[data-original-status]').forEach(select => {
     const note = select.form.querySelector('[data-status-note]');
@@ -108,6 +142,7 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
       quickHeading.textContent = content.dataset.quickTitle;
       quickBody.replaceChildren(content);
       initialiseMilestoneNotes(quickBody);
+      initialiseResponsiveTables(quickBody);
       quickBody.scrollTop = restoreScroll ? quickListScroll : 0;
     } catch (error) {
       if (error.name === 'AbortError') return;
@@ -165,6 +200,7 @@ if (quickDialog && typeof quickDialog.showModal === 'function') {
           if (!content) throw new Error('The form has expired. Your entries are still shown; cancel and reopen the form to refresh it.');
           quickBody.replaceChildren(content);
       initialiseMilestoneNotes(quickBody);
+      initialiseResponsiveTables(quickBody);
           quickBody.scrollTop = 0;
         } else if (response.status === 409) throw new Error('This record has changed. Copy your comment, close and reopen this view, then try again.');
         else throw new Error('Saving could not be confirmed. Your entries are still shown. Check the record before retrying to avoid a duplicate.');
