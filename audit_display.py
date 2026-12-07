@@ -12,7 +12,7 @@ LABELS = {
     'accountable_email':'Accountable','responsible_email':'Responsible','lead_email':'Performance lead','owner_email':'Owner',
     'period_id':'Completion period','system_model_id':'System Performance Model','plan_id':'Linked plan',
     'source_problem_id':'Source problem statement','forum_id':'Forum','wsm_area':'Whole System Performance Model Category',
-    'ldg_area':'LDG Area','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
+    'ldg_area':'Route area','location_detail':'Specific location','headcodes':'Headcodes','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
     'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date','original_period_id':'Original completion period',
 }
 EMPTY = (None, '', [], {})
@@ -40,6 +40,7 @@ def _format_record_history(record, db):
         if key in ('system_model_id','forum_id'): return lookup('planning_lookups',value,'Previous selection unavailable')
         if key=='flags': return ', '.join(lookup('planning_lookups',v,'Previous flag unavailable') for v in value)
         if isinstance(value,bool): return 'Yes' if value else 'No'
+        if key=='headcodes': return ', '.join(value)
         if isinstance(value,(dict,list)): return 'Recorded'
         if key.endswith('_date') or key=='date_raised':
             try: return datetime.fromisoformat(value).strftime('%d %b %Y')

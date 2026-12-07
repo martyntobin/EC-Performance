@@ -5,7 +5,7 @@ WSM_MODELS = {
     'Fleet': 'Fleet', 'People': 'People', 'Recovery': 'Recovery',
 }
 LDG_AREAS = ('Kings Cross to Stoke (South)', 'Stoke to Heck/Adwick (Central)',
-             'Heck to Berwick upon Tweed (North)', 'Whole Route')
+             'Heck to Berwick upon Tweed (North)', 'Scotland', 'Whole Route')
 ORGANISATIONS = {
     'Network Rail': 'Network Rail', 'CrossCountry': 'CrossCountry',
     'First Hull Trains': 'Hull Trains', 'Govia Thameslink Railway - GN': 'Great Northern',

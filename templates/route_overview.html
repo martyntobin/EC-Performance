@@ -1,0 +1,33 @@
+<p class="intro">Plans, risks and problem statements across the route. Select an area to explore its records.</p>
+<form class="scope-filters route-filters" method="get">
+{% for key,label,options in [('area','Area',route_areas),('status','Status',route_statuses),('model','System Performance Model',route_models),('rag','RAG',['Green','Amber','Red','Complete','Not scored','Not applicable'])] %}
+<label class="field"><span>{{ label }}</span><select name="{{ key }}"><option value="">All {{ 'categories' if key=='model' else 'ratings' if key=='rag' else 'areas' if key=='area' else 'statuses' }}</option>{% for option in options %}<option {% if route_filters[key]==option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>{% endfor %}
+<label class="field"><span>Record type</span><select name="type"><option value="">All record types</option>{% for value,label in [('plan','Plans'),('risk','Risks'),('opportunity','Problem statements')] %}<option value="{{ value }}" {% if route_filters.type==value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="field"><span>Title, location or headcode</span><input name="q" value="{{ route_filters.q }}" maxlength="200" placeholder="e.g. Edinburgh or 1S02"></label>
+<button class="secondary">Apply filters</button><a href="{{ url_for('planning.route_overview') }}">Clear</a>
+</form>
+<div class="route-totals" aria-label="Matching records"><span>Plans <strong>{{ route_totals.plan }}</strong></span><span>Risks <strong>{{ route_totals.risk }}</strong></span><span>Problem statements <strong>{{ route_totals.opportunity }}</strong></span></div>
+<p class="muted">Area schematic · not to scale. Counts on the diagram match the type, status, category, RAG and search filters. Select an area to narrow the list. Archived records are excluded; closed records remain available through the status filter.</p>
+{% macro area_card(group,title,description='') %}
+<a class="route-area-card {{ 'selected' if route_filters.area==group.area else '' }}" href="{{ group.url }}" {% if route_filters.area==group.area %}aria-current="true"{% endif %}>
+<span class="route-area-heading"><strong>{{ title }}</strong><span class="route-area-total">{{ group.total }} {{ 'record' if group.total==1 else 'records' }}</span></span>
+{% if description %}<span class="route-area-description">{{ description }}</span>{% endif %}
+<span class="route-counts">Plans {{ group.counts.plan }} · Risks {{ group.counts.risk }} · Problem statements {{ group.counts.opportunity }}</span>
+<span class="route-alert-counts">{{ group.red }} Red · {{ group.amber }} Amber</span>
+</a>
+{% endmacro %}
+<div class="route-map-layout">
+<div class="route-schematic" aria-label="Route areas from north to south">
+{% for area,label,description in route_sections %}<div class="route-stop">{{ area_card(route_groups[area],label,description) }}</div>{% endfor %}
+</div>
+<aside class="route-wide-groups" aria-label="Whole route and records without an area">
+{% for area,label in route_other %}{{ area_card(route_groups[area],label) }}{% endfor %}
+<p class="muted">Whole Route records are counted once. Records without a known area remain visible under Area not recorded. Headcodes identify services and do not assign a geographic position.</p>
+</aside>
+</div>
+<section id="route-records" aria-labelledby="route-records-heading">
+<h2 id="route-records-heading">{{ route_filters.area or 'All areas' }} · {{ items|length }} records</h2>
+<div class="table-wrap"><table class="records-table"><thead><tr><th>Record</th><th>Area and specific location</th><th>Headcodes</th><th>Status</th><th>RAG</th><th>Responsible / owner / raised by</th></tr></thead><tbody>
+{% for r in items %}<tr data-route-record="{{ r._id }}"><td><a href="{{ url_for('planning.detail',rid=r._id) }}">{{ r.title }}</a><small>{{ 'Problem statement' if r.kind=='opportunity' else r.kind|capitalize }} · {{ r.system_model_name }}</small>{% if r.get('plan_id') %}<small><a href="{{ url_for('planning.detail',rid=r.plan_id) }}">Linked plan</a></small>{% endif %}</td><td>{{ r.route_area }}<small>{{ r.specific_location or 'Specific location not recorded' }}</small></td><td>{{ r.headcodes_display or 'Not specified' }}</td><td>{{ r.route_status }}</td><td>{{ badge(r.rag,r.get('rag_explanation','')) if r.kind!='opportunity' else 'Not applicable' }}</td><td>{{ r.route_owner }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty-cell">No records match these filters.</td></tr>{% endfor %}
+</tbody></table></div></section>

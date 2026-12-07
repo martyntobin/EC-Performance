@@ -41,6 +41,8 @@ def test_subscriptions_export_and_permissions(env):
     assert response.status_code==200
     book=load_workbook(BytesIO(response.data))
     assert book.sheetnames==['Plan summary','Changes']
+    assert 'Delivery confidence' not in [cell.value for cell in book['Plan summary'][4]]
+    assert 'Headcodes' in [cell.value for cell in book['Plan summary'][4]]
     assert book['Plan summary'].max_row==5
     assert book['Plan summary']['B5'].value=='=Literal plan title'
     assert book['Plan summary']['B5'].data_type=='s'

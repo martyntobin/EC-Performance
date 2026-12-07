@@ -52,7 +52,7 @@ def build_timeline(plan, records, periods, today):
         years[-1]['width'] = round(x(end) - years[-1]['x'], 2)
     rows.sort(key=lambda r: ({'milestone': 0, 'risk': 1, 'action': 2}[r['kind']], r['start'], r['title'].casefold()))
     summary = {'_id': plan['_id'], 'kind': 'plan', 'title': 'Plan schedule', 'rag': plan.get('rag'),
-               'status': 'Derived from linked records', 'start': min(r['start'] for r in rows),
+               'status': 'Derived from linked records', 'rag_explanation': plan.get('rag_explanation',''), 'start': min(r['start'] for r in rows),
                'end': max(r['end'] for r in rows), 'done': False}
     summary['date_label'] = f"{summary['start'].isoformat()} to {summary['end'].isoformat()}"
     rows.insert(0, summary)
@@ -62,7 +62,7 @@ def build_timeline(plan, records, periods, today):
         row['y'] = 102 + i * 58
         row['point_x'] = round(row['x'] + row['width']/2, 2)
         row['short_title'] = row['title'] if len(row['title']) <= 26 else row['title'][:23] + '…'
-        row['accessible'] = f"{row['kind'].capitalize()}: {row['title']}. {row['date_label']}. {row['status']}. {row.get('rag') or 'Not scored'}."
+        row['accessible'] = f"{row['kind'].capitalize()}: {row['title']}. {row['date_label']}. {row['status']}. {row.get('rag') or 'Not scored'}. {row.get('status_explanation','')} {row.get('rag_explanation','')}"
     return {'rows': rows, 'periods': bands, 'years': years, 'undated': undated,
             'width': left + plot + 20, 'height': 114 + len(rows)*58, 'left': left, 'plot': plot,
             'today_x': x(today) if first <= today <= last else None,

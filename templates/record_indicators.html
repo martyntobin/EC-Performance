@@ -1,0 +1,9 @@
+{% macro badge(value, explanation='') -%}
+{% set label=value or 'Not scored' %}
+{% set reason=explanation or 'This saved snapshot records ' ~ label ~ '. A detailed explanation was not saved with this older record.' %}
+<button type="button" class="rag rag-{{ (value or 'unscored')|lower }} explanation-trigger" data-explanation="{{ reason }}" title="{{ reason }}" aria-label="{{ label }} RAG: show explanation">{{ label }} <span class="info-mark" aria-hidden="true">ⓘ</span></button>
+{%- endmacro %}
+{% macro status(record) -%}
+{% set label=record.get('display_status',record.get('status','—')) %}
+{% if record.get('status_explanation') %}<button type="button" class="status-explanation explanation-trigger" data-explanation="{{ record.status_explanation }}" title="{{ record.status_explanation }}" aria-label="{{ label }}: show explanation">{{ label }} <span class="info-mark" aria-hidden="true">ⓘ</span></button>{% else %}{{ label }}{% endif %}
+{%- endmacro %}

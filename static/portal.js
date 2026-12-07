@@ -295,9 +295,8 @@ async function savePlanReview(form) {
     form.querySelector('[data-select-review]').checked = false;
     result.textContent = 'Saved · ' + data.reviewed + ' · Delivery RAG: ' + data.rag;
     const card=form.closest('.review-card');
-    card.querySelector('[data-review-confidence]').textContent='Confidence: '+data.confidence;
     card.querySelector('[data-review-freshness]').textContent=data.review_state+' · Last reviewed '+data.last_reviewed_date;
-    const badge=document.createElement('span');badge.className='rag rag-'+(data.rag==='Not scored'?'unscored':data.rag.toLowerCase());badge.textContent=data.rag;
+    const badge=document.createElement('button');badge.type='button';badge.className='rag explanation-trigger rag-'+(data.rag==='Not scored'?'unscored':data.rag.toLowerCase());badge.textContent=data.rag+' ⓘ';badge.dataset.explanation=data.rag_explanation;badge.setAttribute('aria-label',data.rag+' RAG: show explanation');
     card.querySelector('[data-review-rag]').replaceChildren(badge);
     const attention=card.querySelector('[data-review-attention]');
     attention.hidden=data.attention.length===0;
@@ -329,3 +328,61 @@ document.querySelector('[data-save-reviews]')?.addEventListener('click',async ev
   status.textContent=saved+' saved; '+(selected.length-saved)+' need attention. Check the message beside each review.';
   button.disabled=false;
 });
+
+// One explanation surface for mouse hover, keyboard focus and touch activation.
+(() => {
+  const tip=document.createElement('div');
+  tip.id='record-explanation-tooltip';tip.className='record-explanation-tooltip';
+  tip.setAttribute('role','tooltip');tip.hidden=true;
+  let active=null,pinned=false,hideTimer;
+  const hide=()=>{
+    clearTimeout(hideTimer);
+    active?.removeAttribute('aria-describedby');
+    tip.hidden=true;active=null;pinned=false;
+  };
+  const show=trigger=>{
+    clearTimeout(hideTimer);
+    if(active!==trigger){hide();active=trigger;}
+    trigger.removeAttribute('title');
+    (trigger.closest('dialog[open]') || document.body).append(tip);
+    tip.textContent=trigger.dataset.explanation;
+    tip.hidden=false;trigger.setAttribute('aria-describedby',tip.id);
+    place(trigger);
+  };
+  const place=trigger=>{
+    const rect=trigger.getBoundingClientRect();
+    if(rect.bottom<0 || rect.top>innerHeight){hide();return;}
+    tip.style.maxHeight=Math.max(100,Math.max(innerHeight-rect.bottom,rect.top)-24)+'px';
+    const box=tip.getBoundingClientRect();
+    tip.style.left=Math.max(12,Math.min(rect.left,innerWidth-box.width-12))+'px';
+    tip.style.top=Math.max(12,Math.min(innerHeight-box.height-12,
+      rect.bottom+box.height+12<=innerHeight ? rect.bottom+8 : rect.top-box.height-8))+'px';
+  };
+  const leave=()=>{
+    if(!pinned && document.activeElement!==active) hideTimer=setTimeout(hide,180);
+  };
+  document.addEventListener('pointerover',event=>{
+    const trigger=event.target.closest('[data-explanation]');
+    if(trigger)show(trigger);
+  });
+  document.addEventListener('pointerout',event=>{
+    if(event.target.closest('[data-explanation]') && !event.target.closest('[data-explanation]').contains(event.relatedTarget))leave();
+  });
+  document.addEventListener('focusin',event=>{
+    const trigger=event.target.closest('[data-explanation]');if(trigger)show(trigger);
+  });
+  document.addEventListener('focusout',event=>{if(active?.contains(event.target))hide();});
+  document.addEventListener('click',event=>{
+    const trigger=event.target.closest('[data-explanation]');
+    if(trigger){event.preventDefault();if(active===trigger && pinned)hide();else{show(trigger);pinned=true;}}
+    else if(!tip.contains(event.target))hide();
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && active){hide();event.preventDefault();event.stopPropagation();}
+  },true);
+  tip.addEventListener('pointerenter',()=>clearTimeout(hideTimer));
+  tip.addEventListener('pointerleave',leave);
+  window.addEventListener('resize',hide);
+  window.addEventListener('scroll',event=>{if(active && !tip.contains(event.target))place(active);},true);
+  document.addEventListener('close',hide,true);
+})();

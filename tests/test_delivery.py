@@ -57,7 +57,7 @@ def test_attention_and_review_workflow(env):
     assert b'Historic commitment' in page
     assert b'Historic commitment' in get(c,'/planning/attention?reason=baseline').data
     review='/planning/plan/'+p['_id']+'/review'
-    form={'revision':1,'review_mode':'updated','progress_summary':'Reviewed evidence','next_step':'Complete testing','blocker':'Awaiting access','delivery_confidence':'At risk'}
+    form={'revision':1,'review_mode':'updated','progress_summary':'Reviewed evidence','next_step':'Complete testing','blocker':'Awaiting access'}
     assert post(c,review,{**form,'next_step':''},form=updates).status_code==400
     assert 'last_reviewed_at' not in db.planning_records.find_one({'_id':p['_id']})
     assert post(c,review,form,form=updates).status_code==303
@@ -75,7 +75,7 @@ def test_attention_and_review_workflow(env):
     assert get(member,updates).status_code==403
     assert get(member,'/planning/attention').status_code==200
     data=next(r for r in reporting_data(db)['records'] if r['_id']==p['_id'])
-    assert data['rag']=='Red' and data['delivery_confidence']=='At risk'
+    assert data['rag']=='Red' and 'delivery_confidence' not in data
     assert not data['review_due'] and data['missed_original_milestones']==1
     assert b'Periodic update' in get(c,'/planning/record/'+p['_id']).data
 
