@@ -1,4 +1,4 @@
-<p class="intro">Review every plan where you are accountable, responsible or performance lead. Save individually, or select several reviews and save them together. Each plan is saved separately and any conflicts are shown without discarding your entries.</p>
+<p class="intro">Review every plan where you are identified as Responsible. Save individually, or select several reviews and save them together. Each plan is saved separately and any conflicts are shown without discarding your entries.</p>
 <p>{% if current_period %}Current reporting period: <strong>{{ current_period.name }}</strong>. {% endif %}A review becomes due after one rail period’s duration since the last explicit review (or creation). Automatic updates do not count as a review.</p>
 <div class="review-toolbar"><button type="button" class="primary" data-save-reviews>Save selected reviews</button><span role="status" data-review-batch-status></span></div>
 {% for p in items %}{% set v=request.form if failed_id|default('')==p._id else p %}
@@ -15,4 +15,4 @@
 <label class="field"><span>Delivery confidence</span><select name="delivery_confidence" required><option value="">Select confidence</option>{% for c in confidences %}<option {% if v.get('delivery_confidence')==c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label></div>
 <p class="muted">Reviewed — no change keeps the recorded progress, next step, blocker and confidence unchanged.</p>
 <div class="actions"><button class="secondary">Save review</button><span role="status" data-review-result></span></div></form>
-</article>{% else %}<p>No plans are currently linked to you. Assign yourself as accountable, responsible or performance lead on a plan to review it here.</p>{% endfor %}
+</article>{% else %}<p>No plans currently identify you as Responsible. Plans appear here when you are assigned to that role.</p>{% endfor %}

@@ -267,6 +267,12 @@ def register_planning(app, db, hierarchy, protected, page):
         if email: matches += [{role+'_email':email} for role in ('accountable','responsible','lead')]
         return {'$or':matches}
 
+    def responsible_plan_query():
+        matches=[{'responsible_id':str(g.user['_id'])}]
+        if g.user.get('email'):
+            matches.append({'responsible_email':g.user['email'],'responsible_id':{'$in':['',None]}})
+        return {'$or':matches}
+
     @bp.get('/planning/attention')
     @protected
     def attention():
@@ -296,13 +302,13 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.get('/planning/updates')
     @editor
     def periodic_updates():
-        plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**my_plan_query()}).sort('title',1)]
+        plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**responsible_plan_query()}).sort('title',1)]
         return render('periodic_updates',title='Update my plans',items=plans)
 
     @bp.post('/planning/plan/<rid>/review')
     @editor
     def review_plan(rid):
-        old=records.find_one({'_id':rid,'kind':'plan','archived':False,**my_plan_query()})
+        old=records.find_one({'_id':rid,'kind':'plan','archived':False,**responsible_plan_query()})
         if not old: abort(403)
         ajax=request.headers.get('X-Requested-With')=='XMLHttpRequest'
         try:
@@ -321,7 +327,7 @@ def register_planning(app, db, hierarchy, protected, page):
             message='Reviewed — no change.' if mode=='no_change' else 'Progress: '+value['progress_summary']+'\nNext step: '+value['next_step']+('\nBlocker: '+value['blocker'] if value['blocker'] else '')
             before={k:old.get(k) for k in value if k not in ('last_reviewed_at','last_reviewed_by')}
             after={k:v for k,v in value.items() if k not in ('last_reviewed_at','last_reviewed_by')}
-            result=records.update_one({'_id':rid,'revision':revision,'archived':False,**my_plan_query()},
+            result=records.update_one({'_id':rid,'revision':revision,'archived':False,**responsible_plan_query()},
                 {'$set':{**value,'updated':when},'$inc':{'revision':1},
                  '$push':{'history':event('Reviewed — no change' if mode=='no_change' else 'Periodic update',before,after,message)}})
             if not result.matched_count:
@@ -334,7 +340,7 @@ def register_planning(app, db, hierarchy, protected, page):
             return redirect(url_for('planning.periodic_updates'),303)
         except ValueError as exc:
             if ajax: return {'error':str(exc)},400
-            plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**my_plan_query()}).sort('title',1)]
+            plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**responsible_plan_query()}).sort('title',1)]
             return render('periodic_updates',title='Update my plans',items=plans,error=str(exc),failed_id=rid),400
 
     @bp.get('/planning/<kind>')

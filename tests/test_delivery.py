@@ -110,3 +110,35 @@ def test_review_ajax_validation_conflict_and_freshness_response(env):
     stale=submit({'revision':1,'review_mode':'no_change'})
     assert stale.status_code==409 and 'retained' in stale.json['error']
     assert len(db.planning_records.find_one({'_id':p['_id']})['history'])==2
+
+def test_periodic_reviews_responsible_only_and_reassignment(env,monkeypatch):
+    app,db=env;c=owner(app)
+    uid=str(db.users.find_one({'email':ADMIN})['_id'])
+    accountable=create(c,db,'plan',title='Accountable only',accountable_id=uid)
+    lead=create(c,db,'plan',title='Lead only',lead_id=uid)
+    assigned=create(c,db,'plan',title='Responsible by account',responsible_id=uid)
+    email=create(c,db,'plan',title='Responsible by email')
+    db.planning_records.update_one({'_id':email['_id']},{'$set':{'responsible_email':ADMIN}})
+    conflicting=create(c,db,'plan',title='Conflicting email')
+    db.planning_records.update_one({'_id':conflicting['_id']},{'$set':{'responsible_email':ADMIN,'responsible_id':'different-user'}})
+    page=get(c,'/planning/updates').data
+    assert b'Responsible by account' in page and b'Responsible by email' in page
+    assert b'Accountable only' not in page and b'Lead only' not in page and b'Conflicting email' not in page
+    # Other linked roles remain visible in the broader My plans list.
+    general=get(c,'/planning/plan').data
+    assert b'Accountable only' in general and b'Lead only' in general
+    def review(p):
+        return post(c,'/planning/plan/'+p['_id']+'/review',{'revision':db.planning_records.find_one({'_id':p['_id']})['revision'],'review_mode':'no_change'},form='/planning/updates')
+    for p in (accountable,lead,conflicting):
+        assert review(p).status_code==403
+    assert review(email).status_code==303
+    # Assignment is checked again at the atomic write, including an in-flight change.
+    original=db.planning_records.update_one
+    def reassigned(query,update,*args,**kwargs):
+        if query.get('_id')==assigned['_id'] and 'last_reviewed_at' in update.get('$set',{}):
+            original({'_id':assigned['_id']},{'$set':{'responsible_id':'different-user','responsible_email':''}})
+        return original(query,update,*args,**kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(db.planning_records,'update_one',reassigned)
+        assert review(assigned).status_code==409
+    assert 'last_reviewed_at' not in db.planning_records.find_one({'_id':assigned['_id']})
