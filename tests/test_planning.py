@@ -144,7 +144,7 @@ def test_period_rollover_snapshot_and_csv_safety(env):
     create(c,db,'milestone',plan_id=p['_id'],period_id='2027-P01',status='Complete')
     response=get(c,'/planning?period_id=2027-P01')
     assert b'My plans' in response.data and b'scope-filters' not in response.data
-    csv=get(c,'/planning/plan/export').data.decode('utf-8-sig')
+    csv=get(c,'/planning/plan/export?view=all').data.decode('utf-8-sig')
     assert "'=formula" in csv
     response=post(c,'/planning/reports',{**MEMBERSHIP,'period_id':'2027-P01','summary':'Rollover'})
     assert response.status_code==303
@@ -233,9 +233,9 @@ def test_system_model_classification_and_exports(env):
     p = create(c, db, 'plan', title='Classified plan', system_model_id=category['_id'])
     create(c, db, 'plan', title='Unclassified plan')
     action = create(c, db, 'action', plan_id=p['_id'], due_date='2027-03-01', status='Open')
-    filtered = get(c, '/planning/plan?system_model_id='+category['_id']).data
+    filtered = get(c, '/planning/plan?view=all&system_model_id='+category['_id']).data
     assert b'Classified plan' in filtered and b'Unclassified plan' not in filtered
-    export = get(c, '/planning/plan/export?system_model_id='+category['_id']).data
+    export = get(c, '/planning/plan/export?view=all&system_model_id='+category['_id']).data
     assert b'Test category' in export and b'Unclassified plan' not in export
     assert b'Test category' in get(c, '/planning/action/export').data
     assert post(c, '/planning/plan/new', {'title':'Invalid', **MEMBERSHIP, 'system_model_id':'missing'}).status_code == 400

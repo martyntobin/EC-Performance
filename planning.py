@@ -259,6 +259,12 @@ def register_planning(app, db, hierarchy, protected, page):
             overdue_actions=sum(r['due_date'] < current for r in actions),
             overdue_milestones=sum(r['overdue'] for r in plans), today_date=current)
 
+    def my_plan_query():
+        uid,email=str(g.user['_id']),g.user.get('email')
+        matches=[{role+'_id':uid} for role in ('accountable','responsible','lead')]
+        if email: matches += [{role+'_email':email} for role in ('accountable','responsible','lead')]
+        return {'$or':matches}
+
     @bp.get('/planning/<kind>')
     @protected
     def listing(kind):
@@ -275,7 +281,9 @@ def register_planning(app, db, hierarchy, protected, page):
         term = request.args.get('q', '').strip()[:120]
         if term:
             query['title'] = {'$regex': re.escape(term), '$options': 'i'}
-        if request.args.get('mine'):
+        mine_only = kind=='plan' and request.args.get('view')!='all'
+        if mine_only: query.update(my_plan_query())
+        if request.args.get('mine') and kind!='plan':
             uid = str(g.user['_id'])
             if kind=='opportunity': query['created_by']=uid
             if kind!='opportunity': query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
@@ -291,7 +299,9 @@ def register_planning(app, db, hierarchy, protected, page):
         data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
         def page_url(n):
             return url_for('planning.listing', kind=kind, **{**request.args.to_dict(), 'page': n})
-        return render('list', title=KINDS[kind], kind=kind, items=data, total=count, number=index,
+        toggle_args={k:v for k,v in request.args.items() if k not in ('page','mine','view')}
+        toggle_url=url_for('planning.listing',kind=kind,view='all' if mine_only else 'mine',**toggle_args)
+        return render('list', mine_only=mine_only, toggle_url=toggle_url, title=('My plans' if mine_only else KINDS[kind]), kind=kind, items=data, total=count, number=index,
                       prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)
 
     def payload(kind, form, old=None):
@@ -732,6 +742,7 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(404)
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
         query = {**scope_query({} if kind == 'opportunity' else request.args), 'kind': kind}
+        if kind=='plan' and request.args.get('view')!='all': query.update(my_plan_query())
         fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period']
         if kind=='milestone': fields += list(SCHEDULE_FIELDS)
         if kind == 'opportunity':
