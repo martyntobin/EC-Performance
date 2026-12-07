@@ -1,5 +1,5 @@
-<section class="work-card" aria-label="Report subscriptions"><h2>Report subscriptions</h2><p>Include this plan in the selected reporting output. These selections apply to the plan for all users.</p><div class="actions">
-{% for key,label in subscription_systems.items() %}{% set subscribed=record.get('subscribe_'+key,false) %}
-{% if can_edit and not record.archived %}<form method="post" action="{{ url_for('planning.subscription',rid=record._id) }}">{{ csrf() }}<input type="hidden" name="revision" value="{{ record.revision }}"><input type="hidden" name="system" value="{{ key }}"><input type="hidden" name="enabled" value="{{ '0' if subscribed else '1' }}"><button class="{{ 'primary' if subscribed else 'secondary' }}">{{ 'Unsubscribe from ' if subscribed else 'Subscribe to ' }}{{ label }}</button><small>{{ 'Subscribed' if subscribed else 'Not subscribed' }}</small></form>
-{% else %}<span>{{ label }}: {{ 'Subscribed' if subscribed else 'Not subscribed' }}</span>{% endif %}{% endfor %}
-<a href="{{ url_for('planning.subscription_reports') }}">Generate report</a></div></section>
+<fieldset><legend>Report subscriptions</legend><p>Include this plan in the selected report outputs. Changes apply when you save the plan.</p>
+<input type="hidden" name="subscription_fields" value="1">
+{% for key,label in subscription_systems.items() %}
+<label class="check"><input type="checkbox" name="subscribe_{{ key }}" value="1" {% if values.get('subscribe_'+key) %}checked{% endif %}> {{ label }}</label>
+{% endfor %}</fieldset>

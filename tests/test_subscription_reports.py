@@ -2,7 +2,7 @@ from io import BytesIO
 from datetime import datetime, timezone
 from openpyxl import load_workbook
 from test_accounts import env, owner, get, post, request_member, issue, activate
-from test_planning import create
+from test_planning import create, MEMBERSHIP
 
 
 def test_subscriptions_export_and_permissions(env):
@@ -10,13 +10,19 @@ def test_subscriptions_export_and_permissions(env):
     plan=create(c,db,'plan',title='=Literal plan title')
     other=create(c,db,'plan',title='Other system plan')
     detail='/planning/record/'+plan['_id']
-    url='/planning/plan/'+plan['_id']+'/subscription'
-    form={'system':'esip','enabled':'1','revision':1}
+    url=detail+'/edit'
+    form={'title':plan['title'],**MEMBERSHIP,'subscription_fields':'1','subscribe_esip':'1','revision':1}
     assert post(c,url,form,form=detail).status_code==303
     assert post(c,url,form,form=detail).status_code==409
-    assert post(c,url,{**form,'system':'edison365','revision':2},form=detail).status_code==303
+    assert post(c,url,{**form,'subscribe_edison365':'1','revision':2},form=detail).status_code==303
     saved=db.planning_records.find_one({'_id':plan['_id']})
     assert saved['subscribe_esip'] and saved['subscribe_edison365']
+    assert b'Report subscriptions' not in get(c,detail).data
+    assert b'name="subscribe_esip"' in get(c,url).data
+    assert b'name="subscribe_esip"' not in get(c,'/planning/plan/new').data
+    assert get(c,'/planning/plan/'+plan['_id']+'/subscription').status_code==404
+    assert any('subscribe_esip' in e.get('after',{}) for e in saved['history'])
+
     db.planning_records.update_one({'_id':other['_id']},{'$set':{'subscribe_edison365':True}})
     milestone=create(c,db,'milestone',title='Delivery',plan_id=plan['_id'],period_id='2028-P01',status='Not Started')
     events=[
@@ -52,6 +58,6 @@ def test_subscriptions_export_and_permissions(env):
     db.users.update_one({'_id':user['_id']},{'$set':{'role':'viewer'}})
     assert post(member,url,{**form,'revision':3},form=route).status_code==403
     assert post(member,route,data).status_code==200
-    assert post(c,url,{'system':'esip','enabled':'0','revision':3},form=detail).status_code==303
+    assert post(c,url,{**form,'subscribe_esip':'','subscribe_edison365':'1','revision':3},form=detail).status_code==303
     book=load_workbook(BytesIO(post(c,route,data).data))
     assert book['Plan summary'].max_row==4 and book['Changes'].max_row==4

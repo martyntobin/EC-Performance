@@ -328,6 +328,10 @@ def register_planning(app, db, hierarchy, protected, page):
 
             for key in ('accountable_id', 'responsible_id', 'lead_id'):
                 value.update(assignments.resolve(form, key))
+            if old:
+                for system in SUBSCRIPTION_SYSTEMS:
+                    key='subscribe_'+system
+                    value[key] = form.get(key)=='1' if form.get('subscription_fields')=='1' else bool(old.get(key))
             value['flags'] = form.getlist('flags')
             allowed = {r['_id'] for r in lookups.find({'kind': 'flag', 'active': True})}
             if not set(value['flags']) <= allowed:
@@ -741,27 +745,6 @@ def register_planning(app, db, hierarchy, protected, page):
             data = decorate(record)
             rows.append([data.get(k, '') for k in fields])
         return csv_response(rows, f'east-coast-{kind}.csv')
-
-    @bp.post('/planning/plan/<rid>/subscription')
-    @editor
-    def subscription(rid):
-        plan = get_record(rid,'plan')
-        if plan['archived']: abort(409)
-        system = request.form.get('system')
-        enabled = request.form.get('enabled')
-        if system not in SUBSCRIPTION_SYSTEMS or enabled not in ('0','1'): abort(400)
-        try: revision=number(request.form.get('revision'),1,2147483647)
-        except ValueError: abort(400)
-        field='subscribe_'+system
-        value=enabled=='1'
-        if plan['revision']!=revision: abort(409)
-        if bool(plan.get(field)) != value:
-            if not records.update_one({'_id':rid,'revision':revision,'archived':False},
-                {'$set':{field:value,'updated':stamp()},'$inc':{'revision':1},
-                 '$push':{'history':event('Report subscription changed',
-                     before={field:bool(plan.get(field))},after={field:value})}}).matched_count: abort(409)
-        flash(SUBSCRIPTION_SYSTEMS[system] + (' subscription enabled.' if value else ' subscription removed.'))
-        return redirect(url_for('planning.detail',rid=rid),303)
 
     @bp.route('/planning/subscription-reports', methods=['GET','POST'])
     @protected
