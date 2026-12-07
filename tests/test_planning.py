@@ -58,7 +58,7 @@ def test_scoring_boundaries_and_worst():
     period={'end':'2026-12-01'}
     assert not overdue_milestone(green,period,date(2026,12,4))
     assert overdue_milestone(green,period,date(2026,12,5))
-    assert not overdue_milestone(amber,period,date(2026,12,5))
+    assert overdue_milestone(amber,period,date(2026,12,5))
     assert action_rag({'status':'Open','due_date':'2026-12-04'},date(2026,12,4))=='Green'
     assert action_rag({'status':'Closed','due_date':'2025-01-01'},date(2026,12,4))=='Green'
 

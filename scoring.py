@@ -23,7 +23,7 @@ def counts(rags):
 
 
 def plan_rollup(milestones, rules):
-    c = counts(MILESTONE_RAG[m['status']] for m in milestones)
+    c = counts(m.get('rag',MILESTONE_RAG[m['status']]) for m in milestones)
     total = sum(c.values())
     if not total:
         return {'rag': None, 'counts': c, 'total': 0}
@@ -45,17 +45,16 @@ def action_rag(action, as_of):
 
 
 def individual_plan(milestones, period_ids):
-    if not milestones:
-        return None
-    if all(m['status'] == 'Complete' for m in milestones):
-        return 'Complete'
-    selected = [m for m in milestones if m['period_id'] in period_ids]
-    if selected:
-        return max((MILESTONE_RAG[m['status']] for m in selected), key=SCORES.get)
-    # No current/previous milestones; untouched future work is green.
-    if all(m['status'] in ('Not Started', 'Complete') for m in milestones):
-        return 'Green'
-    return max((MILESTONE_RAG[m['status']] for m in milestones), key=SCORES.get)
+    # period_ids is retained for callers; unfinished work never falls out of scope.
+    if not milestones: return None
+    unfinished=[m for m in milestones if m['status']!='Complete']
+    if not unfinished: return 'Complete'
+    rags=[m.get('rag',MILESTONE_RAG[m['status']]) for m in unfinished]
+    valid=[r for r in rags if r is not None]
+    rag=max(valid,key=SCORES.get) if valid else None
+    if any(r is None for r in rags) and rag!='Red': return 'Amber'
+    if rag=='Green' and all(m['status']=='Not Started' for m in unfinished): return None
+    return rag
 
 
 def overall_rag(plan, risk, action, rules):
@@ -70,4 +69,4 @@ def overall_rag(plan, risk, action, rules):
 
 
 def overdue_milestone(milestone, period, today, grace_days=3):
-    return bool(period and milestone['status'] in ('Not Started', 'Started On-Track') and today > date.fromisoformat(period['end']) + timedelta(days=grace_days))
+    return bool(period and milestone['status'] != 'Complete' and today > date.fromisoformat(period['end']) + timedelta(days=grace_days))

@@ -1,5 +1,6 @@
 from milestone_schedule import schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 """Read-only Power BI feed. Only explicitly selected reporting fields leave the app."""
+from delivery import plan_delivery, milestone_delivery
 import hashlib
 import hmac
 import secrets
@@ -9,7 +10,7 @@ from flask import Blueprint, Response, abort, g, jsonify, render_template, reque
 from scoring import DEFAULT_RULES, MILESTONE_RAG, OVERDUE, action_rag, individual_plan, overdue_milestone, risk_rag
 
 FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision', 'source_problem_id', 'wsm_area', 'ldg_area', 'source_organisation', 'raised_by', 'date_raised', 'right_time_impact', 't3_impact', 'cancellations_impact', 'customer_impact', 'reputation_impact', 'effort_score')
-FIELDS += ('subscribe_esip','subscribe_edison365')
+FIELDS += ('subscribe_esip','subscribe_edison365','delivery_confidence','review_state','last_reviewed_date','review_due_date','review_due','needs_attention','overdue_milestones','missed_original_milestones','slipped_milestones','repeated_movement_milestones','max_periods_moved')
 FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period')
 
 
@@ -41,10 +42,9 @@ def reporting_data(db):
         if kind=='plan':
             r.update(plan_completion([m for m in records if m['kind']=='milestone' and m.get('plan_id')==r['_id']],periods))
             r['due_date']=r['expected_completion_date']
-            r['rag'] = individual_plan([m for m in records if m['kind']=='milestone' and m.get('plan_id')==r['_id']],pids)
+            r.update(plan_delivery(r,[m for m in records if m.get('plan_id')==r['_id']],periods,day,rules))
         elif kind=='milestone':
-            r.update(schedule_report(r,periods))
-            r['rag'] = MILESTONE_RAG[r['status']]
+            r.update(milestone_delivery(r,periods,day,rules['grace_days']))
         elif kind=='risk':
             r['inherent_score'] = r['inherent_impact'] * r['inherent_likelihood']
             r['residual_score'] = r['residual_impact'] * r['residual_likelihood']

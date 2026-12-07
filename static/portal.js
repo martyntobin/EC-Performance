@@ -240,3 +240,56 @@ document.querySelectorAll('[data-initial-milestones]').forEach(section => {
   });
   refresh();
 });
+
+const reviewForms = [...document.querySelectorAll('[data-plan-review]')];
+async function savePlanReview(form) {
+  if (form.dataset.saving === '1') return false;
+  if (!form.reportValidity()) return false;
+  const result = form.querySelector('[data-review-result]');
+  form.dataset.saving = '1';
+  form.querySelector('button[type="submit"], button:not([type])').disabled = true;
+  result.textContent = 'Saving…';
+  try {
+    const response = await fetch(form.action, {method:'POST', body:new FormData(form),
+      headers:{'X-Requested-With':'XMLHttpRequest'}, credentials:'same-origin'});
+    if (!(response.headers.get('Content-Type') || '').includes('application/json')) throw new Error('Save could not be confirmed. Check your sign-in and connection; your entries are retained.');
+    const data = await response.json();
+    if (!response.ok || !data.saved) throw new Error(data.error || 'Save could not be confirmed. Your entries are retained.');
+    form.querySelector('[name="revision"]').value = data.revision;
+    form.querySelector('[data-select-review]').checked = false;
+    result.textContent = 'Saved · ' + data.reviewed + ' · Delivery RAG: ' + data.rag;
+    const card=form.closest('.review-card');
+    card.querySelector('[data-review-confidence]').textContent='Confidence: '+data.confidence;
+    card.querySelector('[data-review-freshness]').textContent=data.review_state+' · Last reviewed '+data.last_reviewed_date;
+    const badge=document.createElement('span');badge.className='rag rag-'+(data.rag==='Not scored'?'unscored':data.rag.toLowerCase());badge.textContent=data.rag;
+    card.querySelector('[data-review-rag]').replaceChildren(badge);
+    const attention=card.querySelector('[data-review-attention]');
+    attention.hidden=data.attention.length===0;
+    attention.querySelector('summary').textContent=data.attention.length+' attention flags';
+    attention.querySelector('ul').replaceChildren(...data.attention.map(text=>{const li=document.createElement('li');li.textContent=text;return li;}));
+
+    return true;
+  } catch (error) {
+    result.textContent = error.message || 'Save failed; your entries are retained. Retry when the connection returns.';
+    return false;
+  } finally {
+    form.dataset.saving = '';
+    form.querySelector('button[type="submit"], button:not([type])').disabled = false;
+  }
+}
+reviewForms.forEach(form => {
+  const mode=form.querySelector('[name="review_mode"]');
+  const refresh=()=>form.querySelectorAll('[data-review-fields] input,[data-review-fields] textarea,[data-review-fields] select').forEach(el=>{el.disabled=mode.value==='no_change';});
+  mode.addEventListener('change',refresh); refresh();
+  form.addEventListener('submit',event=>{event.preventDefault();savePlanReview(form);});
+});
+document.querySelector('[data-save-reviews]')?.addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  const status=document.querySelector('[data-review-batch-status]');
+  const selected=reviewForms.filter(form=>form.querySelector('[data-select-review]').checked);
+  if(!selected.length){status.textContent='Select at least one plan review.';return;}
+  button.disabled=true;let saved=0,processed=0;
+  for(const form of selected){status.textContent='Saving '+(++processed)+' of '+selected.length+'…';if(await savePlanReview(form))saved++;}
+  status.textContent=saved+' saved; '+(selected.length-saved)+' need attention. Check the message beside each review.';
+  button.disabled=false;
+});

@@ -20,7 +20,7 @@ def workbook(db, plans, system, start, end, decorate):
     summary.append([subtitle])
     summary.append(['Plan ID','Plan','Description','Organisation','Function','Sub-function','System Performance Model',
                     'Accountable','Responsible','Performance lead','RAG','Expected completion date',
-                    'Completion period','Milestones','Outstanding milestones','Risks','Open actions','Archived','Updated (UTC)'])
+                    'Completion period','Milestones','Outstanding milestones','Risks','Open actions','Archived','Updated (UTC)','Delivery confidence','Review state','Last reviewed','Review due','Missed original milestones','Slipped milestones','Repeated movement milestones','Latest progress','Next step','Blocker / decision needed'])
     changes.append([SYSTEMS[system]+' — recorded changes'])
     changes.append(['All recorded changes in the selected dates for currently subscribed plans and their linked records.'])
     changes.append([subtitle])
@@ -38,7 +38,7 @@ def workbook(db, plans, system, start, end, decorate):
             owner('lead'),p.get('rag'),p.get('expected_completion_date'),p.get('expected_completion_period'),
             len(milestones),sum(m.get('status')!='Complete' for m in milestones),
             sum(r['kind']=='risk' for r in linked),sum(r['kind']=='action' and r.get('status')!='Closed' for r in linked),
-            'Yes' if p.get('archived') else 'No',p.get('updated').isoformat() if p.get('updated') else ''])
+            'Yes' if p.get('archived') else 'No',p.get('updated').isoformat() if p.get('updated') else '',p.get('delivery_confidence'),p.get('review_state'),p.get('last_reviewed_date'),p.get('review_due_date'),p.get('missed_original_milestones'),p.get('slipped_milestones'),p.get('repeated_movement_milestones'),p.get('progress_summary',''),p.get('next_step',''),p.get('blocker','')])
         for event in format_history(plan,db):
             if not start.timestamp() <= event['sort_at'] < end.timestamp(): continue
             if not event['changes'] and not event['message'] and event.get('action')=='Updated': continue

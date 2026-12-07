@@ -17,6 +17,7 @@ from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
 from audit_display import format_history
+from delivery import plan_delivery, milestone_delivery, CONFIDENCES, ATTENTION_TYPES
 from subscription_reports import SYSTEMS as SUBSCRIPTION_SYSTEMS, workbook as subscription_workbook
 from milestone_schedule import baseline, schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
@@ -152,7 +153,7 @@ def register_planning(app, db, hierarchy, protected, page):
         """Idempotent on-access reconciliation; no scheduler or mail delivery is implied."""
         pmap = {p['_id']: p for p in periods.find()}
         grace = rules()['grace_days']
-        for m in records.find({'kind': 'milestone', 'archived': False, 'status': {'$in': ['Not Started', 'Started On-Track']}}):
+        for m in records.find({'kind': 'milestone', 'archived': False, 'status': {'$nin': ['Complete', OVERDUE]}}):
             if overdue_milestone(m, pmap.get(m['period_id']), today(), grace):
                 when = stamp()
                 message = f"System change due to not being updated on time; last status was {m['status']} on {m['updated'].date().isoformat()}."
@@ -171,7 +172,7 @@ def register_planning(app, db, hierarchy, protected, page):
     def context(**kwargs):
         people = list(db.users.find({'status': 'active'}, {'name': 1, 'email': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
         ps, current, ids = period_context()
-        return dict(subscription_systems=SUBSCRIPTION_SYSTEMS, schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
+        return dict(confidences=CONFIDENCES, attention_types=ATTENTION_TYPES, subscription_systems=SUBSCRIPTION_SYSTEMS, schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
                     periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
                     can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
@@ -203,10 +204,10 @@ def register_planning(app, db, hierarchy, protected, page):
             r.update(plan_completion(ms,list(periods.find())))
             r['due_date'] = r['expected_completion_date']
             r['expected_completion_display'] = date.fromisoformat(r['due_date']).strftime('%d %b %Y') if r['due_date'] else 'Not scheduled'
-            r['rag'] = individual_plan(ms, pids if pids is not None else period_context()[2])
+            linked=list(records.find({'plan_id':r['_id'],'archived':False}))
+            r.update(plan_delivery(r,linked,list(periods.find()),today(),config))
         elif r['kind'] == 'milestone':
-            r.update(schedule_report(r,list(periods.find())))
-            r['rag'] = MILESTONE_RAG[r['status']]
+            r.update(milestone_delivery(r,list(periods.find()),today(),config['grace_days']))
         elif r['kind'] == 'risk':
             r['rag'] = risk_rag(r['residual_impact'], r['residual_likelihood'], config)
             r['inherent_score'] = r['inherent_impact'] * r['inherent_likelihood']
@@ -227,7 +228,8 @@ def register_planning(app, db, hierarchy, protected, page):
         _, period, pids = period_context(args.get('period_id'))
         scoped = list(records.find(scope_query(args)))
         config = rules()
-        milestones = [r for r in scoped if r['kind'] == 'milestone' and r['period_id'] in pids]
+        calendar=list(periods.find())
+        milestones = [{**r,**milestone_delivery(r,calendar,today(),config['grace_days'])} for r in scoped if r['kind']=='milestone' and (r['period_id'] in pids or r['status']!='Complete')]
         risks = [r for r in scoped if r['kind'] == 'risk' and r['status'] != 'Closed' and (not period or r['from_date'] <= period['end'] and r['to_date'] >= period['start'])]
         actions = [r for r in scoped if r['kind'] == 'action']
         plan, risk = plan_rollup(milestones, config), risk_rollup(risks, config)
@@ -264,6 +266,76 @@ def register_planning(app, db, hierarchy, protected, page):
         matches=[{role+'_id':uid} for role in ('accountable','responsible','lead')]
         if email: matches += [{role+'_email':email} for role in ('accountable','responsible','lead')]
         return {'$or':matches}
+
+    @bp.get('/planning/attention')
+    @protected
+    def attention():
+        query={**scope_query(request.args),'kind':'plan'}
+        if request.args.get('view')=='mine': query.update(my_plan_query())
+        if request.args.get('system_model_id'): query['system_model_id']=request.args['system_model_id']
+        rows=[]
+        for raw in records.find(query):
+            p=decorate(raw)
+            p['route_area']=p.get('ldg_area') or p.get('problem_context',{}).get('ldg_area') or 'Not classified'
+            if request.args.get('area') and p['route_area']!=request.args['area']: continue
+            if request.args.get('reason') and not any(f['code']==request.args['reason'] for f in p['attention_flags']): continue
+            if p['needs_attention']: rows.append(p)
+        rows.sort(key=lambda p:(-(p['rag']=='Red'),-p['missed_original_milestones'],-p['overdue_milestones'],-len(p['attention_flags']),p['title'].casefold()))
+        unlinked=[]
+        for r in records.find({**scope_query(request.args),'kind':{'$in':['action','risk']},'plan_id':{'$in':[None,'']},'status':{'$ne':'Closed'}}):
+            if request.args.get('area') or request.args.get('system_model_id'): continue
+            if request.args.get('view')=='mine' and r.get('owner_id')!=str(g.user['_id']) and r.get('owner_email')!=g.user.get('email'): continue
+            item=decorate(r)
+            item['attention_flags']=[]
+            if r['kind']=='action' and item['rag']=='Red': item['attention_flags'].append({'code':'overdue','text':'Action overdue.'})
+            if r['kind']=='risk' and item['rag']=='Red': item['attention_flags'].append({'code':'risk','text':'High residual risk.'})
+            if not any(r.get(k) for k in ('owner_id','owner_email','external_owner')): item['attention_flags'].append({'code':'owner','text':'Assign an owner.'})
+            if item['attention_flags'] and (not request.args.get('reason') or any(f['code']==request.args['reason'] for f in item['attention_flags'])): unlinked.append(item)
+        return render('attention',title='Needs attention',items=rows,unlinked=unlinked)
+
+    @bp.get('/planning/updates')
+    @editor
+    def periodic_updates():
+        plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**my_plan_query()}).sort('title',1)]
+        return render('periodic_updates',title='Update my plans',items=plans)
+
+    @bp.post('/planning/plan/<rid>/review')
+    @editor
+    def review_plan(rid):
+        old=records.find_one({'_id':rid,'kind':'plan','archived':False,**my_plan_query()})
+        if not old: abort(403)
+        ajax=request.headers.get('X-Requested-With')=='XMLHttpRequest'
+        try:
+            revision=number(request.form.get('revision'),1,2147483647)
+            mode=request.form.get('review_mode')
+            if mode not in ('updated','no_change'): raise ValueError('Choose an update or Reviewed — no change.')
+            value={}
+            if mode=='updated':
+                value={key:text(request.form,key,label,required=required,maximum=5000) for key,label,required in [
+                    ('progress_summary','Progress since last review',True),('next_step','Next step',True),('blocker','Blocker',False)]}
+                value['delivery_confidence']=request.form.get('delivery_confidence')
+                if value['delivery_confidence'] not in CONFIDENCES: raise ValueError('Select delivery confidence.')
+            when=stamp()
+            _,period,_=period_context()
+            value.update(last_reviewed_at=when,last_reviewed_by=str(g.user['_id']),last_review_period_id=period['_id'] if period else '')
+            message='Reviewed — no change.' if mode=='no_change' else 'Progress: '+value['progress_summary']+'\nNext step: '+value['next_step']+('\nBlocker: '+value['blocker'] if value['blocker'] else '')
+            before={k:old.get(k) for k in value if k not in ('last_reviewed_at','last_reviewed_by')}
+            after={k:v for k,v in value.items() if k not in ('last_reviewed_at','last_reviewed_by')}
+            result=records.update_one({'_id':rid,'revision':revision,'archived':False,**my_plan_query()},
+                {'$set':{**value,'updated':when},'$inc':{'revision':1},
+                 '$push':{'history':event('Reviewed — no change' if mode=='no_change' else 'Periodic update',before,after,message)}})
+            if not result.matched_count:
+                if ajax: return {'error':'This plan changed since you opened it. Your entries are retained; reload the plan before retrying.'},409
+                abort(409)
+            if ajax:
+                refreshed=decorate(records.find_one({'_id':rid}))
+                return {'saved':True,'revision':revision+1,'reviewed':when.astimezone(ZoneInfo('Europe/London')).strftime('%d %b %Y %H:%M'),'rag':refreshed['rag'] or 'Not scored','confidence':refreshed['delivery_confidence'],'last_reviewed_date':refreshed['last_reviewed_date'],'review_state':refreshed['review_state'],'attention':[f['text'] for f in refreshed['attention_flags']]}
+            flash('Review saved for '+old['title']+'.')
+            return redirect(url_for('planning.periodic_updates'),303)
+        except ValueError as exc:
+            if ajax: return {'error':str(exc)},400
+            plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**my_plan_query()}).sort('title',1)]
+            return render('periodic_updates',title='Update my plans',items=plans,error=str(exc),failed_id=rid),400
 
     @bp.get('/planning/<kind>')
     @protected
@@ -745,6 +817,7 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind=='plan' and request.args.get('view')!='all': query.update(my_plan_query())
         fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period']
         if kind=='milestone': fields += list(SCHEDULE_FIELDS)
+        if kind=='plan': fields += ['delivery_confidence','review_state','last_reviewed_date','review_due_date','overdue_milestones','missed_original_milestones','slipped_milestones','repeated_movement_milestones','max_periods_moved']
         if kind == 'opportunity':
             for key in ('wsm_area','ldg_area','status'):
                 if request.args.get(key): query[key] = request.args[key]

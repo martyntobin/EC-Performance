@@ -1,0 +1,18 @@
+<p class="intro">Review every plan where you are accountable, responsible or performance lead. Save individually, or select several reviews and save them together. Each plan is saved separately and any conflicts are shown without discarding your entries.</p>
+<p>{% if current_period %}Current reporting period: <strong>{{ current_period.name }}</strong>. {% endif %}A review becomes due after one rail period’s duration since the last explicit review (or creation). Automatic updates do not count as a review.</p>
+<div class="review-toolbar"><button type="button" class="primary" data-save-reviews>Save selected reviews</button><span role="status" data-review-batch-status></span></div>
+{% for p in items %}{% set v=request.form if failed_id|default('')==p._id else p %}
+<article class="work-card review-card" id="review-{{ p._id }}">
+<div class="page-heading"><h2><a href="{{ url_for('planning.detail',rid=p._id) }}">{{ p.title }}</a></h2><span data-review-rag>{{ badge(p.rag) }}</span></div>
+<div class="review-signals"><span data-review-confidence>Confidence: {{ p.delivery_confidence }}</span><span data-review-freshness>{{ p.review_state }} · Last reviewed {{ p.last_reviewed_date or 'Never' }}</span><span>Expected completion: {{ p.expected_completion_display }}</span></div>
+<details data-review-attention {% if not p.attention_flags %}hidden{% endif %}><summary>{{ p.attention_flags|length }} attention flags</summary><ul>{% for f in p.attention_flags %}<li>{{ f.text }}</li>{% endfor %}</ul></details>
+<div class="actions">{% for section,label in [('milestone','Milestones'),('risk','Risks'),('action','Actions')] %}<a data-quick-view href="{{ url_for('planning.quick',rid=p._id,section=section) }}">{{ label }}</a>{% endfor %}</div>
+<form method="post" action="{{ url_for('planning.review_plan',rid=p._id) }}" data-plan-review class="stack">
+{{ csrf() }}<input type="hidden" name="revision" value="{{ v.get('revision',p.revision) }}">
+<label class="check"><input type="checkbox" data-select-review> Include in Save selected reviews</label>
+<label class="field"><span>Review type</span><select name="review_mode"><option value="updated">Record an update</option><option value="no_change" {% if v.get('review_mode')=='no_change' %}selected{% endif %}>Reviewed — no change</option></select></label>
+<div data-review-fields class="review-fields">{{ input('progress_summary','Progress since last review','textarea',true,v.get('progress_summary','')) }}{{ input('next_step','Next step','textarea',true,v.get('next_step','')) }}{{ input('blocker','Blocker / decision needed (leave blank to clear)','textarea',false,v.get('blocker','')) }}
+<label class="field"><span>Delivery confidence</span><select name="delivery_confidence" required><option value="">Select confidence</option>{% for c in confidences %}<option {% if v.get('delivery_confidence')==c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label></div>
+<p class="muted">Reviewed — no change keeps the recorded progress, next step, blocker and confidence unchanged.</p>
+<div class="actions"><button class="secondary">Save review</button><span role="status" data-review-result></span></div></form>
+</article>{% else %}<p>No plans are currently linked to you. Assign yourself as accountable, responsible or performance lead on a plan to review it here.</p>{% endfor %}

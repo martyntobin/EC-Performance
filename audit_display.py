@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from bson import ObjectId
 
 LABELS = {
+    'progress_summary':'Progress','next_step':'Next step','blocker':'Blocker / decision needed','delivery_confidence':'Delivery confidence','last_review_period_id':'Review period',
     'subscribe_esip':'e-SIP subscription','subscribe_edison365':'edison.365 subscription',
     'org':'Organisation','org_id':'Organisation','function':'Function','function_id':'Function',
     'subfunction':'Sub-function','subfunction_id':'Sub-function','sketch_url':'Supporting document',
@@ -34,7 +35,7 @@ def _format_record_history(record, db):
             return snapshot.get(name) or lookup('org_units',value,'Previous selection unavailable')
         if key in ('owner_id','accountable_id','responsible_id','lead_id'):
             return lookup('users',value,snapshot.get(key[:-3]+'_email') or 'Previous person unavailable')
-        if key in ('period_id','original_period_id'): return lookup('planning_periods',value,'Previous period unavailable')
+        if key in ('period_id','original_period_id','last_review_period_id'): return lookup('planning_periods',value,'Previous period unavailable')
         if key in ('plan_id','source_problem_id'): return lookup('planning_records',value,'Previous record unavailable','title')
         if key in ('system_model_id','forum_id'): return lookup('planning_lookups',value,'Previous selection unavailable')
         if key=='flags': return ', '.join(lookup('planning_lookups',v,'Previous flag unavailable') for v in value)
