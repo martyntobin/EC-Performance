@@ -229,7 +229,7 @@ def register_planning(app, db, hierarchy, protected, page):
         else:
             r['rag'] = None
         r.update(hierarchy.profile(r) or {})
-        owner_id = r.get('owner_id') or r.get('responsible_id')
+        owner_id = r.get('owner_id') if r['kind']=='action' else (r.get('owner_id') or r.get('responsible_id'))
         if r['kind']=='plan':
             roles=('accountable','responsible','lead')
             ids=[ObjectId(r[role+'_id']) for role in roles if r.get(role+'_id') and ObjectId.is_valid(r[role+'_id'])]
@@ -239,8 +239,11 @@ def register_planning(app, db, hierarchy, protected, page):
             r['owner_name']=r['responsible_name']
         else:
             person = db.users.find_one({'_id': ObjectId(owner_id)}, {'name': 1}) if owner_id and ObjectId.is_valid(owner_id) else None
-            r['owner_name'] = person['name'] if person else (contact_name(r,'owner') or contact_name(r,'responsible') or 'Unassigned')
-        r['assignment_pending'] = bool((r.get('owner_email') or r.get('responsible_email')) and not owner_id)
+            r['owner_name'] = person['name'] if person else (contact_name(r,'owner') or (contact_name(r,'responsible') if r['kind']!='action' else '') or 'Unassigned')
+        r['assignment_pending'] = bool((r.get('owner_email') or (r.get('responsible_email') if r['kind']!='action' else '')) and not owner_id)
+        if r['kind']=='action':
+            forum=lookups.find_one({'_id':r.get('forum_id'),'kind':'forum'}, {'name':1})
+            r['forum_name']=forum['name'] if forum else 'Not specified'
         return r
 
     def scorecard(args):
@@ -400,37 +403,80 @@ def register_planning(app, db, hierarchy, protected, page):
             plans=[decorate(p) for p in records.find({'kind':'plan','archived':False,**responsible_plan_query()}).sort('title',1)]
             return render('periodic_updates',title='Update my plans',items=plans,error=str(exc),failed_id=rid),400
 
+    def owner_query(uid='', email=''):
+        matches=[{'owner_id':uid}] if uid else []
+        if email:
+            matches.append({'owner_email':email,'owner_id':{'$in':['',None]}})
+        return {'$or':matches} if matches else {'_id':{'$in':[]}}
+
+    def my_work_query(kind):
+        if kind=='plan': return my_plan_query()
+        uid,email=str(g.user['_id']),g.user.get('email','')
+        query=owner_query(uid,email)
+        if kind=='risk' and email:
+            query['$or'].append({'additional_owners.email':email})
+        return query
+
+    def selected_owner_query(value):
+        if value=='none':
+            return {'owner_id':{'$in':['',None]},'owner_email':{'$in':['',None]},'external_owner':{'$in':['',None]}}
+        prefix,_,identity=value.partition(':')
+        if prefix=='user' and ObjectId.is_valid(identity):
+            person=db.users.find_one({'_id':ObjectId(identity)}, {'email':1})
+            return owner_query(identity,person.get('email','') if person else '')
+        if prefix=='email' and identity: return owner_query(email=identity)
+        if prefix=='external' and identity:
+            return {'owner_id':{'$in':['',None]},'owner_email':{'$in':['',None]},'external_owner':identity}
+        return {'_id':{'$in':[]}}
+
+    def action_owner_choices():
+        users=list(db.users.find({}, {'name':1,'email':1}))
+        by_id={str(u['_id']):u for u in users}
+        by_email={u.get('email'):u for u in users if u.get('email')}
+        choices={}
+        for record in records.find({'kind':'action'}, {'owner_id':1,'owner_email':1,'external_owner':1,'legacy_source.contacts.owner':1}):
+            uid,email=record.get('owner_id',''),record.get('owner_email','')
+            person=by_id.get(uid) if uid else by_email.get(email)
+            if person:
+                key='user:'+str(person['_id'])
+                label=person.get('name') or person.get('email') or 'Unnamed owner'
+                if person.get('email'): label+=' · '+person['email']
+            elif uid: key,label='user:'+uid,contact_name(record,'owner') or 'Previous owner'
+            elif email: key,label='email:'+email,contact_name(record,'owner') or email
+            elif record.get('external_owner'): key,label='external:'+record['external_owner'],record['external_owner']
+            else: key,label='none','Unassigned'
+            choices[key]=label
+        return sorted(choices.items(),key=lambda item:item[1].casefold())
+
+    def listing_query(kind, active_export=False):
+        query=scope_query({} if kind in ('opportunity','action') else request.args)
+        query['kind']=kind
+        if not active_export and request.args.get('archived')=='1': query['archived']=True
+        if request.args.get('outstanding') and kind in ('risk','action'): query['status']={'$ne':'Closed'}
+        term=request.args.get('q','').strip()[:120]
+        if term and kind!='action': query['title']={'$regex':re.escape(term),'$options':'i'}
+        if kind in ('plan','risk','action') and request.args.get('view')!='all':
+            query.update(my_work_query(kind))
+        if kind=='opportunity' and request.args.get('mine'): query['created_by']=str(g.user['_id'])
+        if request.args.get('plan_id'): query['plan_id']=request.args['plan_id']
+        if kind=='plan' and request.args.get('system_model_id'): query['system_model_id']=request.args['system_model_id']
+        if kind=='opportunity':
+            for key in ('wsm_area','ldg_area','status'):
+                if request.args.get(key): query[key]=request.args[key]
+        if kind=='action':
+            forum=request.args.get('forum_id')
+            if forum: query['forum_id']={'$in':['',None]} if forum=='__none__' else forum
+            if request.args.get('owner'):
+                query={'$and':[query,selected_owner_query(request.args['owner'])]}
+        return query
+
     @bp.get('/planning/<kind>')
     @protected
     def listing(kind):
-        if kind not in KINDS:
-            abort(404)
-        if kind == 'milestone':
-            return redirect(url_for('planning.listing', kind='plan'), 302)
-        query = scope_query({} if kind == 'opportunity' else request.args)
-        query['kind'] = kind
-        if request.args.get('archived') == '1':
-            query['archived'] = True
-        if request.args.get('outstanding') and kind in ('risk', 'action'):
-            query['status'] = {'$ne': 'Closed'}
-        term = request.args.get('q', '').strip()[:120]
-        if term:
-            query['title'] = {'$regex': re.escape(term), '$options': 'i'}
-        mine_only = kind=='plan' and request.args.get('view')!='all'
-        if mine_only: query.update(my_plan_query())
-        if request.args.get('mine') and kind!='plan':
-            uid = str(g.user['_id'])
-            if kind=='opportunity': query['created_by']=uid
-            if kind!='opportunity':
-                query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
-                if kind=='risk': query['$or'].append({'additional_owners.email':g.user['email']})
-        if request.args.get('plan_id'):
-            query['plan_id'] = request.args['plan_id']
-        if kind == 'plan' and request.args.get('system_model_id'):
-            query['system_model_id'] = request.args['system_model_id']
-        if kind == 'opportunity':
-            for key in ('wsm_area', 'ldg_area', 'status'):
-                if request.args.get(key): query[key] = request.args[key]
+        if kind not in KINDS: abort(404)
+        if kind=='milestone': return redirect(url_for('planning.listing',kind='plan'),302)
+        query=listing_query(kind)
+        mine_only=kind in ('plan','risk','action') and request.args.get('view')!='all'
         count = records.count_documents(query)
         index = max(1, min(request.args.get('page', 1, type=int), 100000))
         data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
@@ -438,7 +484,9 @@ def register_planning(app, db, hierarchy, protected, page):
             return url_for('planning.listing', kind=kind, **{**request.args.to_dict(), 'page': n})
         toggle_args={k:v for k,v in request.args.items() if k not in ('page','mine','view')}
         toggle_url=url_for('planning.listing',kind=kind,view='all' if mine_only else 'mine',**toggle_args)
-        return render('list', mine_only=mine_only, toggle_url=toggle_url, title=('My plans' if mine_only else KINDS[kind]), kind=kind, items=data, total=count, number=index,
+        return render('list', mine_only=mine_only, toggle_url=toggle_url, title=('My '+KINDS[kind].lower() if mine_only else KINDS[kind]), kind=kind, items=data, total=count, number=index,
+                      action_owners=action_owner_choices() if kind=='action' else [],
+                      action_forums=list(lookups.find({'kind':'forum'},{'name':1,'active':1}).sort('name',1)) if kind=='action' else [],
                       prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)
 
     def payload(kind, form, old=None):
@@ -891,17 +939,12 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind not in KINDS:
             abort(404)
         fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
-        query = {**scope_query({} if kind == 'opportunity' else request.args), 'kind': kind}
-        if kind=='plan' and request.args.get('view')!='all': query.update(my_plan_query())
+        query = listing_query(kind,active_export=True)
+        if kind=='action': fields += ['owner_name','owner_email','forum_id','forum_name']
         fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display']
         if kind=='milestone': fields += list(SCHEDULE_FIELDS)
         if kind=='plan': fields += ['review_state','last_reviewed_date','review_due_date','overdue_milestones','missed_original_milestones','slipped_milestones','repeated_movement_milestones','max_periods_moved']
-        if kind == 'opportunity':
-            for key in ('wsm_area','ldg_area','status'):
-                if request.args.get(key): query[key] = request.args[key]
         if kind=='opportunity': fields += ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','effort_score'] + [k for k,_ in IMPACT_FIELDS]
-        if kind == 'plan' and request.args.get('system_model_id'):
-            query['system_model_id'] = request.args['system_model_id']
         rows = [fields]
         for record in records.find(query).sort('title', 1):
             data = decorate(record)

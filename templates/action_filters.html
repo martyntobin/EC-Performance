@@ -1,0 +1,15 @@
+<form class="scope-filters action-filters" method="get">
+  <input type="hidden" name="view" value="{{ 'mine' if mine_only else 'all' }}">
+  {% if request.args.get('outstanding') %}<input type="hidden" name="outstanding" value="1">{% endif %}
+  <label class="field"><span>Forum</span><select name="forum_id">
+    <option value="">All forums</option>
+    <option value="__none__" {% if request.args.get('forum_id')=='__none__' %}selected{% endif %}>Not specified</option>
+    {% for forum in action_forums %}<option value="{{ forum._id }}" {% if request.args.get('forum_id')==forum._id %}selected{% endif %}>{{ forum.name }}{{ ' (inactive)' if not forum.active else '' }}</option>{% endfor %}
+  </select></label>
+  <label class="field"><span>Owner</span><select name="owner">
+    <option value="">All owners</option>
+    {% for value,label in action_owners %}<option value="{{ value }}" {% if request.args.get('owner')==value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></label>
+  <button class="secondary">Apply filters</button>
+  <a href="{{ url_for('planning.listing',kind='action',view='mine' if mine_only else 'all') }}">Clear</a>
+</form>

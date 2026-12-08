@@ -14,7 +14,7 @@ LABELS = {
 KINDS = {'plan': 'Plans', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Problem statements'}
 QUERY_KEYS = {'q', 'view', 'mine', 'page', 'archived', 'outstanding', 'org_id', 'function_id',
               'subfunction_id', 'system_model_id', 'wsm_area', 'ldg_area', 'status', 'plan_id',
-              'area', 'type', 'model', 'rag', 'period_id', 'section', 'system', 'date_from', 'date_to'}
+              'area', 'type', 'model', 'rag', 'period_id', 'section', 'system', 'date_from', 'date_to', 'forum_id', 'owner'}
 
 
 def local_path(value, depth=0):
@@ -79,7 +79,7 @@ def describe(path):
         return LABELS[parts.path]
     kind = parts.path.removeprefix('/planning/')
     if kind in KINDS:
-        return 'My plans' if kind == 'plan' and args.get('view') != 'all' else KINDS[kind]
+        return 'My '+KINDS[kind].lower() if kind in ('plan','risk','action') and args.get('view') != 'all' else KINDS[kind]
     if parts.path.startswith('/planning/record/'):
         record = current_app.extensions['navigation_db'].planning_records.find_one(
             {'_id': parts.path.rsplit('/', 1)[-1]}, {'title': 1})

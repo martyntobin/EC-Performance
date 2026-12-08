@@ -237,7 +237,7 @@ def test_system_model_classification_and_exports(env):
     assert b'Classified plan' in filtered and b'Unclassified plan' not in filtered
     export = get(c, '/planning/plan/export?view=all&system_model_id='+category['_id']).data
     assert b'Test category' in export and b'Unclassified plan' not in export
-    assert b'Test category' in get(c, '/planning/action/export').data
+    assert b'Test category' in get(c, '/planning/action/export?view=all').data
     assert post(c, '/planning/plan/new', {'title':'Invalid', **MEMBERSHIP, 'system_model_id':'missing'}).status_code == 400
     db.planning_lookups.update_one({'_id':category['_id']}, {'$set':{'active':False}})
     assert post(c, '/planning/plan/new', {'title':'Inactive', **MEMBERSHIP, 'system_model_id':category['_id']}).status_code == 400
