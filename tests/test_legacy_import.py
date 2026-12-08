@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from scoring import OVERDUE
 import pytest
 from legacy_import import ImportBuilder, contact_name, period_id, unique_index
 from milestone_schedule import schedule_report
@@ -82,3 +83,32 @@ def test_settings_home_and_all_sections_are_reachable(env):
     assert b'Add new organisation' in get(c,'/settings?section=organisation').data
     assert b'Add new function' in get(c,'/settings?section=function').data
     assert b'Add new sub-function' in get(c,'/settings?section=subfunction').data
+
+
+def test_imported_comments_do_not_invent_authors_dates_or_overdue_history(env):
+    from audit_display import format_history
+    from delivery import milestone_delivery
+    from legacy_import import supporting_url
+    from datetime import date
+    app,db=env;c=owner(app)
+    from test_planning import create
+    p=create(c,db,'plan')
+    m=create(c,db,'milestone',plan_id=p['_id'],title='Historical output',period_id='2027-P12',status='Not Started')
+    at=datetime(2026,12,8,tzinfo=timezone.utc)
+    note={'at':at,'by':'legacy-unknown','name':'Previous portal — author not supplied',
+          'body':'Historical explanation','source_id':'original-comment','legacy_undated':True}
+    event={**note,'action':'Historical comment imported','message':note['body'],
+           'before':{},'after':{},'legacy_comment':True}
+    db.planning_records.update_one({'_id':m['_id']},{'$push':{'comments':note,'history':event}})
+    page=get(c,'/planning/record/'+m['_id']).data
+    assert b'Original date not supplied' in page and b'Historical explanation' in page
+    history=format_history(p,db)
+    imported=next(e for e in history if e['message']=='Historical explanation')
+    assert imported['at']=='Original date not supplied' and imported['actor_type']=='Imported'
+    m.update(status=OVERDUE,history=[{'by':'system','at':at,'action':'Imported from previous planning system',
+                                   'after':{'status':OVERDUE}}])
+    explanation=milestone_delivery(m,list(db.planning_periods.find()),date(2026,12,8))['status_explanation']
+    assert 'Automatic status recorded on' not in explanation
+    assert supporting_url('www.example.com')=='https://www.example.com'
+    assert supporting_url('javascript:alert(1)')==''
+    assert supporting_url('https://example.com/file')=='https://example.com/file'

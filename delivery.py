@@ -74,7 +74,7 @@ def milestone_delivery(m, periods, day, grace=3):
     if m.get('status')==OVERDUE:
         # A reschedule does not clear a recorded overdue status. Explain the
         # original system decision rather than blaming a future forecast.
-        event=next((e for e in reversed(m.get('history',[])) if e.get('by')=='system' and e.get('after',{}).get('status')==OVERDUE),None)
+        event=next((e for e in reversed(m.get('history',[])) if e.get('by')=='system' and not e.get('action','').startswith('Imported') and e.get('after',{}).get('status')==OVERDUE),None)
         event_day=calendar_date(event.get('at')) if event else None
         period_id=m.get('period_id')
         if event:

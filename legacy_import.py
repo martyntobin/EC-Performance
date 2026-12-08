@@ -9,6 +9,7 @@ import json
 import re
 from collections import Counter
 from datetime import date
+from urllib.parse import urlsplit
 
 from assignments import normalise_email
 from scoring import MILESTONE_STATUSES, OVERDUE
@@ -45,6 +46,17 @@ def period_id(year, number, calendar):
 
 def source_date(value):
     return date.fromisoformat(value.strip()[:10]).isoformat() if value.strip() else ''
+
+
+def supporting_url(value):
+    value = value.strip()
+    if value.startswith('www.'):
+        value = 'https://' + value
+    parsed = urlsplit(value)
+    if value and (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+                  or any(c.isspace() for c in value)):
+        return ''
+    return value
 
 
 def contact_name(record, role):
@@ -166,9 +178,11 @@ class ImportBuilder:
 
     def plan(self, row):
         p = self.base(row, 'plan', row['fpp_plantitle'])
-        p.update(description=row.get('fpp_description', ''), sketch_url=row.get('fpp_sketch', ''),
+        p.update(description=row.get('fpp_description', ''), sketch_url=supporting_url(row.get('fpp_sketch', '')),
                  flags=[], subscribe_esip=False, subscribe_edison365=False,
                  ldg_area='', location_detail='', headcodes=[])
+        if row.get('fpp_sketch') and not p['sketch_url']:
+            self.issue(row, 'plan', 'sketch_url', 'Unsupported document link retained in source data, without an active link')
         p['archived'] = p['archived'] or row.get('fpp_planclosed', '').lower() == 'true'
         for role, key in [('accountable', 'fpp_accountableuser'), ('responsible', 'fpp_responsibleuser'),
                           ('lead', 'fpp_performanceleaduser')]:

@@ -4,6 +4,7 @@
 <h2>Import {{ batch._id }}</h2>
 <p>{{ batch.get('status','Prepared') }}{% if batch.get('completed_at') %} · {{ batch.completed_at.strftime('%d %b %Y %H:%M') }} UTC{% endif %}</p>
 <dl class="import-counts">{% for kind,count in batch.counts.items() %}<div><dt>{{ kind|capitalize }}s imported</dt><dd>{{ count }}</dd></div>{% endfor %}</dl>
+{% if batch.get('comment_count') %}<p>Historical milestone comments: {{ batch.linked_comment_count }} linked of {{ batch.comment_count }}. {{ batch.unmatched_comment_count }} retained without a matching milestone. <a href="{{ url_for('planning.unmatched_import_comments') }}">Download unmatched comments (CSV)</a>.</p>{% endif %}
 <p>{{ batch.get('pending_accounts',0) }} pending accounts created. {{ batch.get('existing_accounts',0) }} existing accounts preserved. No invitations or emails issued by the import.</p>
 <details><summary>Import checks · {{ batch.issues|length }}</summary>
 <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Field</th><th>Check</th></tr></thead><tbody>

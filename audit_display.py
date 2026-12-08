@@ -72,7 +72,8 @@ def _format_record_history(record, db):
         if at:
             if at.tzinfo is None: at=at.replace(tzinfo=ZoneInfo('UTC'))
             at=at.astimezone(ZoneInfo('Europe/London')).strftime('%d %b %Y at %H:%M %Z')
-        events.append({'actor_type':'Automatic' if event.get('by')=='system' else 'User','action':event.get('action',''), 'sort_at':event.get('at').replace(tzinfo=ZoneInfo('UTC')).timestamp() if event.get('at') else 0,'record_label':('Problem statement' if record.get('kind')=='opportunity' else record.get('kind','Record').capitalize())+' · '+record.get('title','Untitled'),'record_id':record.get('_id'), 'summary':summary,'name':event.get('name','System'),'at':at,
+        if event.get('legacy_undated'): at='Original date not supplied'
+        events.append({'actor_type':'Automatic' if event.get('by')=='system' else 'Imported' if event.get('legacy_comment') else 'User','action':event.get('action',''), 'sort_at':event.get('at').replace(tzinfo=ZoneInfo('UTC')).timestamp() if event.get('at') else 0,'record_label':('Problem statement' if record.get('kind')=='opportunity' else record.get('kind','Record').capitalize())+' · '+record.get('title','Untitled'),'record_id':record.get('_id'), 'summary':summary,'name':event.get('name','System'),'at':at,
                        'message':event.get('message',''),'created':created,'changes':changes})
     return events
 

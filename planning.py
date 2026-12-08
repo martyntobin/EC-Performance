@@ -1102,6 +1102,15 @@ def register_planning(app, db, hierarchy, protected, page):
                     'mailto':'mailto:'+person['email']+'?'+urlencode({'subject':template['subject'],'body':body})})
         return render('reminders', title='Reminder drafts', recipients=recipients, reminder_kind=kind)
 
+    @bp.get('/planning/import-review/comments.csv')
+    @protected(admin=True)
+    def unmatched_import_comments():
+        rows=[['Source comment ID','Milestone reference / source label','Source milestone ID','Comment','Status code']]
+        for c in db.legacy_milestone_comments.find({'record_id':''}).sort('source_order',1):
+            raw=c.get('raw',{})
+            rows.append([c['_id'],raw.get('fpp_name',''),c.get('source_milestone_id',''),raw.get('fpp_milestonecomment',''),raw.get('fpp_milestonestatus','')])
+        return csv_response(rows,'unmatched-milestone-comments.csv')
+
     @bp.get('/planning/import-review')
     @protected(admin=True)
     def import_review():
