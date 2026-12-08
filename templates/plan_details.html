@@ -1,0 +1,39 @@
+<details class="work-card plan-details plan-collapsible" open aria-labelledby="plan-details-heading">
+  <summary class="plan-section-toggle"><h2 id="plan-details-heading">Details</h2></summary>
+  <div class="plan-details-body">
+  <dl class="plan-detail-facts">
+    <div><dt>Route area</dt><dd>{{ record.route_area }}</dd></div>
+    <div><dt>Specific location</dt><dd>{{ record.specific_location or 'Not recorded' }}</dd></div>
+    <div><dt>Headcodes</dt><dd>{{ record.headcodes_display or 'Not specified' }}</dd></div>
+    <div><dt>System Performance Model</dt><dd>{{ record.system_model_name }}</dd></div>
+  </dl>
+  {% if source_problem %}
+  <p class="plan-details-source">Source problem statement: <a href="{{ url_for('planning.detail',rid=source_problem._id) }}">{{ source_problem.title }}</a></p>
+  {% endif %}
+  {% if record.get('problem_context') %}
+  <details class="plan-details-assessment">
+    <summary class="plan-section-toggle">Original problem assessment</summary>
+    <dl class="plan-detail-facts">
+      {% for key,label in [('wsm_area','Whole System Performance Model Category'),('ldg_area','LDG Area'),('raised_by','Raised by'),('date_raised','Date raised')] + impact_fields|list + [('effort_score','Effort Score')] %}
+      <div><dt>{{ label }}</dt><dd>{{ record.problem_context.get(key,'Not recorded') }}</dd></div>
+      {% endfor %}
+    </dl>
+  </details>
+  {% endif %}
+  {% for key,label in text_fields[record.kind] if key!='sketch_url' and record.get(key) %}
+  <div class="plan-details-description">
+    <h3>{{ label }}</h3>
+    <p class="prose">{{ record[key] }}</p>
+  </div>
+  {% endfor %}
+  {% if record.flags %}
+  <p class="plan-details-flags">Flags: {% for l in lookup_items if l._id in record.flags %}<span class="chip">{{ l.name }}</span>{% endfor %}</p>
+  {% endif %}
+  {% if record.get('sketch_url') or record.get('legacy_reference') %}
+  <div class="plan-details-footer">
+    {% if record.get('sketch_url') %}<a href="{{ record.sketch_url }}" target="_blank" rel="noopener noreferrer">Open supporting document</a>{% endif %}
+    {% if record.get('legacy_reference') %}<span class="muted">Previous system reference: {{ record.legacy_reference }}</span>{% endif %}
+  </div>
+  {% endif %}
+  </div>
+</details>

@@ -37,7 +37,7 @@ def test_plan_chart_and_comment_popup(env):
     url='/planning/record/'+p['_id']
     page=get(c,url).data
     assert b'Plan timeline' in page and b'2026/27' in page and b'P13' in page
-    assert b'Linked risk' in page and b'Linked action' in page and b'Archived action' not in page.split(b'<summary>Audit history')[0]
+    assert b'Linked risk' in page and b'Linked action' in page and b'Archived action' not in page.split(b'<details class="plan-audit ')[0]
     assert b'Comments (0)' in page and b'name="body"' not in page
     popup=url+'/quick/notes?fragment=1'
     assert b'name="body"' in get(c,popup).data

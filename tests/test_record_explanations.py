@@ -68,7 +68,7 @@ def test_grouped_work_empty_states_and_retired_confidence(env):
     db.planning_records.update_one({'_id':p['_id']},{'$set':{'delivery_confidence':'Off track'}})
     html=get(c,path).data.decode()
     for kind,label in [('milestone','Only milestone'),('risk','Only risk'),('action','Only action')]:
-        group=re.search(r'id="linked-'+kind+r'".*?</section>',html,re.S)[0]
+        group=re.search(r'id="linked-'+kind+r'".*?</details>',html,re.S)[0]
         assert label in group
         for other in ('Only milestone','Only risk','Only action'):
             if other!=label: assert other not in group

@@ -1,4 +1,7 @@
-<section class="work-card plan-timeline"><div class="timeline-heading"><div><h2>Plan timeline</h2><p class="muted">From 2026/27 P01 · rail periods and financial years</p></div><a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section='notes') }}">Comments ({{ record.comments|length }})</a></div>
+<details class="work-card plan-timeline plan-collapsible" open>
+<summary class="plan-section-toggle"><h2>Plan timeline</h2><a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section='notes') }}">Comments ({{ record.comments|length }})</a></summary>
+<div class="plan-section-body">
+<p class="muted timeline-caption">From 2026/27 P01 · rail periods and financial years</p>
 
 {% if plan_timeline.rows %}
 <div class="timeline-legend"><span>▬ Plan / risk</span><span>▰ Milestone period</span><span>◆ Action due</span><span>Dashed = complete / closed</span><span>Vertical line = today</span></div>
@@ -23,4 +26,5 @@
 {% else %}<p class="empty-cell">Add milestones, dated risks or actions to this plan to build its timeline.</p>{% endif %}
 {% if plan_timeline.undated %}<p class="notice">{{ plan_timeline.undated|length }} linked records cannot be plotted because their reporting period is unavailable.</p>{% endif %}
 <div class="plan-quick-links">{% for section,label in [('milestone','Manage milestones'),('risk','View risks'),('action','View actions')] %}<a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section=section) }}">{{ label }}</a>{% endfor %}</div>
-</section>
+</div>
+</details>
