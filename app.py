@@ -29,6 +29,7 @@ from hierarchy import Hierarchy, HierarchyError, LABELS
 from reporting import register_reporting
 from planning import register_planning
 from assignments import Assignments
+from navigation import register_navigation, navigation_context
 
 ORGS = ("LNER", "Network Rail", "Other organisation")
 PASSWORDS = PasswordHasher()
@@ -190,7 +191,7 @@ def create_app(config=None, database=None):
             g.user = None
         units = hierarchy.choices()
         return render_template("main.html", view=view, orgs=[u["name"] for u in units if u["kind"] == "organisation"],
-                               org_units=units, hierarchy_ready=hierarchy.ready(),
+                               org_units=units, hierarchy_ready=hierarchy.ready(), navigation=navigation_context(view, kwargs),
                                profile_complete=bool(g.user and hierarchy.profile(g.user)), **kwargs)
 
     def sign_out():
@@ -682,6 +683,7 @@ def create_app(config=None, database=None):
             return page("problem", title=title, message=detail), code
 
         app.register_error_handler(code, handler)
+    register_navigation(app, database)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     return app

@@ -3,10 +3,10 @@
 <div class="review-toolbar"><button type="button" class="primary" data-save-reviews>Save selected reviews</button><span role="status" data-review-batch-status></span></div>
 {% for p in items %}{% set v=request.form if failed_id|default('')==p._id else p %}
 <article class="work-card review-card" id="review-{{ p._id }}">
-<div class="page-heading"><h2><a href="{{ url_for('planning.detail',rid=p._id) }}">{{ p.title }}</a></h2><span data-review-rag>{{ badge(p.rag,p.get('rag_explanation','')) }}</span></div>
+<div class="page-heading"><h2><a href="{{ nav_url('planning.detail',rid=p._id) }}">{{ p.title }}</a></h2><span data-review-rag>{{ badge(p.rag,p.get('rag_explanation','')) }}</span></div>
 <div class="review-signals"><span data-review-freshness>{{ p.review_state }} · Last reviewed {{ p.last_reviewed_date or 'Never' }}</span><span>Expected completion year and period: {{ completion_period(p) }}</span></div>
 <details data-review-attention {% if not p.attention_flags %}hidden{% endif %}><summary>{{ p.attention_flags|length }} attention flags</summary><ul>{% for f in p.attention_flags %}<li>{{ f.text }}</li>{% endfor %}</ul></details>
-<div class="actions">{% for section,label in [('milestone','Milestones'),('risk','Risks'),('action','Actions')] %}<a data-quick-view href="{{ url_for('planning.quick',rid=p._id,section=section) }}">{{ label }}</a>{% endfor %}</div>
+<div class="actions">{% for section,label in [('milestone','Milestones'),('risk','Risks'),('action','Actions')] %}<a data-quick-view href="{{ nav_url('planning.quick',rid=p._id,section=section) }}">{{ label }}</a>{% endfor %}</div>
 <form method="post" action="{{ url_for('planning.review_plan',rid=p._id) }}" data-plan-review class="stack">
 {{ csrf() }}<input type="hidden" name="revision" value="{{ v.get('revision',p.revision) }}">
 <label class="check"><input type="checkbox" data-select-review> Include in Save selected reviews</label>

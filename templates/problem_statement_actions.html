@@ -1,7 +1,7 @@
 <div class="actions">
-{% if r.get('plan_id') %}<a href="{{ url_for('planning.detail',rid=r.plan_id) }}">View linked plan</a>
+{% if r.get('plan_id') %}<a href="{{ nav_url('planning.detail',rid=r.plan_id) }}">View linked plan</a>
 {% elif can_edit and not r.archived and r.status!='Closed' %}
-{% if r.status!='Reject' %}<a class="button secondary" href="{{ url_for('planning.problem_to_plan',rid=r._id) }}">{{ 'Finish creating plan' if r.get('conversion_pending') else 'Create into plan' }}</a>{% endif %}
+{% if r.status!='Reject' %}<a class="button secondary" href="{{ nav_url('planning.problem_to_plan',rid=r._id) }}">{{ 'Finish creating plan' if r.get('conversion_pending') else 'Create into plan' }}</a>{% endif %}
 {% if not r.get('conversion_pending') %}
 {% for state in ['Hold','Reject'] + (['Open'] if r.status in ['Hold','Reject'] else []) %}
 {% if state!=r.status %}<form method="post" action="{{ url_for('planning.problem_status',rid=r._id) }}">{{ csrf() }}<input type="hidden" name="filter_status" value="{{ request.args.get('status','') }}"><input type="hidden" name="revision" value="{{ r.revision }}"><input type="hidden" name="status" value="{{ state }}"><input type="hidden" name="wsm_area" value="{{ request.args.get('wsm_area','') }}"><input type="hidden" name="ldg_area" value="{{ request.args.get('ldg_area','') }}"><button class="secondary">{{ 'Reopen' if state=='Open' else state }}</button></form>{% endif %}

@@ -46,8 +46,8 @@ def test_owner_validation_navigation_and_breadcrumbs(env):
         response=get(c,path)
         assert response.status_code==302 and response.location.endswith('/planning/plan')
     page=get(c,'/settings').data
-    assert b'<a href="/workspace">East Coast</a>' in page
-    assert b'<a href="/workspace">Planning workspace</a>' in page
+    assert b'<a href="/workspace" data-return-link>Overview</a>' in page
+    assert b'Planning workspace</a>' not in page
     assert b'aria-current="page">Settings' in page
     assert b'href="/planning/milestone"' not in page
     with pytest.raises(ValueError):

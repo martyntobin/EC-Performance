@@ -1,5 +1,5 @@
 <details class="work-card plan-timeline plan-collapsible" open>
-<summary class="plan-section-toggle"><h2>Plan timeline</h2><a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section='notes') }}">Comments ({{ record.comments|length }})</a></summary>
+<summary class="plan-section-toggle"><h2>Plan timeline</h2><a data-quick-view href="{{ nav_url('planning.quick',rid=record._id,section='notes') }}">Comments ({{ record.comments|length }})</a></summary>
 <div class="plan-section-body">
 <p class="muted timeline-caption">From 2026/27 P01 · rail periods and financial years</p>
 
@@ -15,7 +15,7 @@
 {% for p in plan_timeline.periods %}<rect x="{{ p.x }}" y="38" width="{{ p.width }}" height="{{ plan_timeline.height-42 }}" class="chart-period {{ 'chart-alternate' if loop.index is even else '' }}"/><text x="{{ p.x + p.width/2 }}" y="59" text-anchor="middle" class="chart-period-label"><title>{{ p.name }} · {{ p.start }} – {{ p.end }}</title>P{{ '%02d'|format(p.number) }}</text>{% endfor %}
 {% if plan_timeline.today_x is not none %}<line x1="{{ plan_timeline.today_x }}" x2="{{ plan_timeline.today_x }}" y1="66" y2="{{ plan_timeline.height-8 }}" class="chart-today"/><text x="{{ plan_timeline.today_x }}" y="78" text-anchor="middle" class="chart-today-label">Today</text>{% endif %}
 {% for row in plan_timeline.rows %}
-<a href="{{ url_for('planning.quick',rid=record._id,section='milestone') if row.kind=='plan' else url_for('planning.quick',rid=row._id,section='details') }}" data-quick-view aria-label="{{ row.accessible }}"><title>{{ row.accessible }}</title>
+<a href="{{ nav_url('planning.quick',rid=record._id,section='milestone') if row.kind=='plan' else nav_url('planning.quick',rid=row._id,section='details') }}" data-quick-view aria-label="{{ row.accessible }}"><title>{{ row.accessible }}</title>
 <text x="12" y="{{ row.y }}" class="chart-record-title" clip-path="url(#timeline-label-clip)">{{ row.short_title }}</text><text x="12" y="{{ row.y+19 }}" class="chart-record-status" clip-path="url(#timeline-label-clip)">{{ row.kind|capitalize }} · {{ row.status }} · {{ row.rag or 'Not scored' }}</text>
 {% if row.before_baseline %}<text x="{{ plan_timeline.left + 8 }}" y="{{ row.y }}" class="chart-record-status">Before 2026/27 P01</text>
 {% elif row.kind=='action' %}<polygon points="{{ row.point_x }},{{ row.y-12 }} {{ row.point_x+9 }},{{ row.y }} {{ row.point_x }},{{ row.y+12 }} {{ row.point_x-9 }},{{ row.y }}" class="chart-mark chart-{{ (row.rag or 'unscored')|lower }} {{ 'chart-done' if row.done else '' }}"/>
@@ -25,6 +25,6 @@
 {% if plan_timeline.calendar_gap %}<p class="notice">Some dates fall outside configured rail periods. Add the missing periods in Settings to complete the calendar labels.</p>{% endif %}
 {% else %}<p class="empty-cell">Add milestones, dated risks or actions to this plan to build its timeline.</p>{% endif %}
 {% if plan_timeline.undated %}<p class="notice">{{ plan_timeline.undated|length }} linked records cannot be plotted because their reporting period is unavailable.</p>{% endif %}
-<div class="plan-quick-links">{% for section,label in [('milestone','Manage milestones'),('risk','View risks'),('action','View actions')] %}<a data-quick-view href="{{ url_for('planning.quick',rid=record._id,section=section) }}">{{ label }}</a>{% endfor %}</div>
+<div class="plan-quick-links">{% for section,label in [('milestone','Manage milestones'),('risk','View risks'),('action','View actions')] %}<a data-quick-view href="{{ nav_url('planning.quick',rid=record._id,section=section) }}">{{ label }}</a>{% endfor %}</div>
 </div>
 </details>

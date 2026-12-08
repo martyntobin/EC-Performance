@@ -1,5 +1,6 @@
 """Approved-user planning workspace. All writes are permission checked and audited."""
 import csv
+from navigation import nav_url
 import io
 import json
 import re
@@ -613,7 +614,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     records.insert_one(record)
                     assignments.queue_record(record['_id'])
                 flash(('Problem statement' if kind=='opportunity' else kind.capitalize()) + ' created.')
-                return redirect(url_for('planning.detail', rid=record['_id']), 303)
+                return redirect(nav_url('planning.detail', rid=record['_id']), 303)
             except (ValueError, HierarchyError) as exc:
                 return form_page(kind, error=str(exc)), 400
         return form_page(kind)
@@ -644,7 +645,7 @@ def register_planning(app, db, hierarchy, protected, page):
     def problem_to_plan(rid):
         source = get_record(rid, 'opportunity')
         if source.get('plan_id'):
-            return redirect(url_for('planning.detail', rid=source['plan_id']),303)
+            return redirect(nav_url('planning.detail', rid=source['plan_id']),303)
         if source['archived'] or source.get('status') in ('Closed', 'Reject'): abort(409)
         error = None
         model = lookups.find_one({'kind':'system_model','name':WSM_MODELS.get(source.get('wsm_area')), 'active':True})
@@ -678,7 +679,7 @@ def register_planning(app, db, hierarchy, protected, page):
                      '$push':{'history':event('Converted to plan',after={'plan_id':pending['_id'],'status':'Closed'})}})
                 assignments.queue_record(pending['_id'])
                 flash('Plan created. The linked problem statement is now closed.')
-                return redirect(url_for('planning.detail',rid=pending['_id']),303)
+                return redirect(nav_url('planning.detail',rid=pending['_id']),303)
             except (ValueError, HierarchyError) as exc:
                 error = str(exc)
             values = request.form
@@ -715,7 +716,7 @@ def register_planning(app, db, hierarchy, protected, page):
                         records.update_one({'_id': child['_id'], 'revision': child['revision']}, {'$set': membership, '$inc': {'revision': 1}, '$push': {'history': event('Plan classification updated', after=membership)}})
                 assignments.queue_record(rid)
                 flash('Changes saved.')
-                return redirect(url_for('planning.detail', rid=rid), 303)
+                return redirect(nav_url('planning.detail', rid=rid), 303)
             except (ValueError, HierarchyError) as exc:
                 return form_page(old['kind'], old, str(exc)), 400
         return form_page(old['kind'], old)
@@ -863,7 +864,7 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(409)
         if request.args.get('fragment') == '1':
             return {'saved': True, 'return_url': url_for('planning.quick', rid=rid, section='notes'), 'message': 'Comment added.'}
-        return redirect(url_for('planning.detail', rid=rid), 303)
+        return redirect(nav_url('planning.detail', rid=rid), 303)
 
     @bp.post('/planning/record/<rid>/archive')
     @protected(admin=True)
@@ -876,13 +877,13 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(400)
         if record['kind'] == 'plan' and not record['archived'] and records.count_documents({'plan_id': rid, 'archived': False}):
             flash('Archive the linked milestones, risks and actions first. This prevents orphaned work.')
-            return redirect(url_for('planning.detail', rid=rid), 303)
+            return redirect(nav_url('planning.detail', rid=rid), 303)
         if record['archived'] and record.get('plan_id') and get_record(record['plan_id'])['archived']:
             flash('Restore the parent plan first.')
-            return redirect(url_for('planning.detail', rid=rid), 303)
+            return redirect(nav_url('planning.detail', rid=rid), 303)
         if not records.update_one({'_id': rid, 'revision': revision}, {'$set': {'archived': not record['archived'], 'updated': stamp()}, '$inc': {'revision': 1}, '$push': {'history': event('Restored' if record['archived'] else 'Archived')}}).matched_count:
             abort(409)
-        return redirect(url_for('planning.detail', rid=rid), 303)
+        return redirect(nav_url('planning.detail', rid=rid), 303)
 
     @bp.get('/planning/<kind>/export')
     @protected

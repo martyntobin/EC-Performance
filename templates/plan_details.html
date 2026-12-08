@@ -8,7 +8,7 @@
     <div><dt>System Performance Model</dt><dd>{{ record.system_model_name }}</dd></div>
   </dl>
   {% if source_problem %}
-  <p class="plan-details-source">Source problem statement: <a href="{{ url_for('planning.detail',rid=source_problem._id) }}">{{ source_problem.title }}</a></p>
+  <p class="plan-details-source">Source problem statement: <a href="{{ nav_url('planning.detail',rid=source_problem._id) }}">{{ source_problem.title }}</a></p>
   {% endif %}
   {% if record.get('problem_context') %}
   <details class="plan-details-assessment">

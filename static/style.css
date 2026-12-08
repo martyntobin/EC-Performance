@@ -1253,3 +1253,5 @@ fieldset,.work-card,.form-section,.review-fields,.scope-filters,.scope-levels{mi
 .linked-work-group .plan-section-body>p{margin:0;padding:4px 0}
 .plan-collapsible .plan-section-toggle>.button{padding:8px 12px}
 @media(max-width:480px){.plan-section-toggle{gap:8px}.plan-section-toggle>h2{font-size:1.05rem}.plan-section-toggle>.button{font-size:.8rem;padding:8px}.plan-section-toggle .count{margin-left:3px}}
+
+.breadcrumb{flex-wrap:wrap;row-gap:6px;padding:12px 0}.breadcrumb a,.breadcrumb strong{overflow-wrap:anywhere;min-width:0}
