@@ -12,9 +12,15 @@ Open `/setup` using the setup key from the service's Environment settings, or us
 
 1. Requesters submit a name, email address, organisation, function and sub-function from administrator-managed linked lists. No password or session is issued at registration.
 2. Administrators open **Account approvals**, check identity and need with an established contact and approve or decline.
-3. After approval, use **Open email draft** to send the link to the registered address from your work mailbox. Sending is manual. Links expire after 24 hours. Reissuing an activation link invalidates the previous one.
+3. After approval, a configured account sender automatically emails the link to the registered address. Otherwise, use **Open email draft** to send it from your work mailbox. Links expire after 24 hours. Reissuing an activation link invalidates the previous one.
 4. Members can change their name or password. Reviewed organisation details can be changed by administrators; email addresses remain fixed. Password recovery requests appear in the approval queue. Revocation blocks subsequent requests immediately, including requests using an existing session.
 5. The first administrator retains control of reviewer appointments. The account system does not confer organisational identity from an email domain or a self-declared organisation.
+
+## Automatic account emails
+
+Verify your sending domain with Resend and add its authentication records in Cloudflare. Set `RESEND_API_KEY` as a Render secret, `MAIL_FROM` to an address on the verified domain (for example, `Performance Planning Portal <portal@ecperformance.co.uk>`), `PUBLIC_BASE_URL=https://portal.ecperformance.co.uk`, and `MAIL_ACCOUNTS_ENABLED=true`. Account sending is disabled by default and is independent of `MAIL_ASSIGNMENTS_ENABLED`; enabling approval emails does not send queued assignment notifications.
+
+Approval, reissue and administrator-approved password recovery each submit one email to the account's stored address. Only delivery status and the provider message ID are stored; the activation token remains stored only as a hash. Provider acceptance is shown as queued, not delivered. A failed or unconfirmed submission keeps the private link and manual email draft available. There is no background retry of account emails: reissuing creates a new link and invalidates the old one.
 
 ## Local verification
 

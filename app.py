@@ -29,6 +29,7 @@ from hierarchy import Hierarchy, HierarchyError, LABELS
 from reporting import register_reporting
 from planning import register_planning
 from assignments import Assignments
+from account_mail import send_account_link
 from navigation import register_navigation, navigation_context
 
 ORGS = ("LNER", "Network Rail", "Other organisation")
@@ -74,6 +75,7 @@ def create_app(config=None, database=None):
         SECRET_KEY=os.environ.get("SECRET_KEY"),
         RESEND_API_KEY=os.environ.get('RESEND_API_KEY', ''),
         MAIL_FROM=os.environ.get('MAIL_FROM', ''),
+        MAIL_ACCOUNTS_ENABLED=os.environ.get('MAIL_ACCOUNTS_ENABLED') == 'true',
         MAIL_ASSIGNMENTS_ENABLED=os.environ.get('MAIL_ASSIGNMENTS_ENABLED') == 'true',
         SETUP_KEY=os.environ.get("ADMIN_SETUP_KEY", ""),
         PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL")
@@ -620,7 +622,17 @@ def create_app(config=None, database=None):
                     {"subject": "East Coast Performance Planning account", "body": body}
                 )
             )
-            return page("issued", link=link, recipient=target["email"], mailto=mailto)
+            delivery = send_account_link(
+                app.config, target["email"], link, reset=action == "reset"
+            )
+            users.update_one(
+                {"_id": target["_id"], "link_hash": digest(token)},
+                {"$set": {"link_delivery": {**delivery, "updated": now()}}},
+            )
+            return page(
+                "issued", link=link, recipient=target["email"], mailto=mailto,
+                delivery=delivery["status"],
+            )
         if action in ("promote", "demote"):
             patch["role"] = "admin" if action == "promote" else "member"
         else:

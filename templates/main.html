@@ -132,13 +132,21 @@
                             </form>
                         {% elif view=="issued" %}
                             <div class="symbol">{{ icon("mail") }}</div>
+                            {% if delivery == 'accepted' %}
+                            <h1 id="page-title">Account email queued</h1>
+                            <p class="intro">The account link is queued for <strong>{{ recipient }}</strong>. It expires in 24 hours.</p>
+                            {% elif delivery == 'unconfirmed' %}
+                            <h1 id="page-title">Send the account link</h1>
+                            <p class="intro" role="status">Automatic email sending could not be confirmed. You can send this one-time link to <strong>{{ recipient }}</strong> from your work mailbox. It expires in 24 hours.</p>
+                            {% else %}
                             <h1 id="page-title">Send the account link</h1>
                             <p class="intro">Send this one-time link to <strong>{{ recipient }}</strong> from your work mailbox. It expires in 24 hours.</p>
+                            {% endif %}
                             <label class="field">
                                 <span>Private account link</span><input readonly id="issued-link" value="{{ link }}">
                             </label>
                             <div class="actions">
-                                <a class="button primary" href="{{ mailto }}">Open email draft</a><button type="button" class="secondary" id="copy">Copy link</button>
+                                {% if delivery != 'accepted' %}<a class="button primary" href="{{ mailto }}">Open email draft</a>{% endif %}<button type="button" class="secondary" id="copy">Copy link</button>
                             </div>
                             <p class="muted" id="copy-status" role="status"></p>
                             <a class="back" href="/review">Return to approvals</a>
