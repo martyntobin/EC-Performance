@@ -30,6 +30,7 @@ from reporting import register_reporting
 from planning import register_planning
 from assignments import Assignments
 from account_mail import send_account_link
+from security_history import register_security_history
 from navigation import register_navigation, navigation_context
 
 ORGS = ("LNER", "Network Rail", "Other organisation")
@@ -202,6 +203,7 @@ def create_app(config=None, database=None):
         session.clear()
 
     def sign_in(account):
+        g.security_identity = account
         app.extensions['assignments'].claim(account)
         sign_out()
         raw = secrets.token_urlsafe(32)
@@ -711,4 +713,5 @@ def create_app(config=None, database=None):
     register_navigation(app, database)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
+    register_security_history(app, database, protected, page)
     return app

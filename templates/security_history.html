@@ -1,0 +1,9 @@
+{% from 'settings_navigation.html' import settings_navigation %}
+{{ settings_navigation() }}
+<h1 id="page-title">Security history</h1>
+<p class="intro">Account access and permission events, newest first. Times are UTC. Only administrators can view this history.</p>
+<p class="muted">Submitted addresses are unverified input. Recovery requests do not confirm that an account exists. Events start when this feature was enabled; earlier activity is not reconstructed.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Security history"><table><thead><tr><th>Time (UTC)</th><th>Event</th><th>Outcome</th><th>Actor</th><th>Account / submitted address</th><th>Permission changes</th></tr></thead><tbody>
+{% for event in events %}<tr><td>{{ event.at.strftime('%d %b %Y %H:%M:%S') }}</td><td>{{ event.action }}</td><td>{{ event.outcome }} ({{ event.http_status }})</td><td>{{ event.actor }}</td><td>{{ event.target or event.submitted_address or '—' }}{% if not event.target and event.submitted_address %}<small>Submitted address</small>{% endif %}</td><td>{% for key in ['role','status','pbr_access'] %}{% if event.before and event.before.get(key)!=event.after.get(key) %}<div>{{ {'role':'Role','status':'Status','pbr_access':'PBR access'}[key] }}: {{ event.before.get(key) }} → {{ event.after.get(key) }}</div>{% endif %}{% endfor %}</td></tr>
+{% else %}<tr><td colspan="6">No security events recorded yet.</td></tr>{% endfor %}</tbody></table></div>
+<div class="actions"><a href="{{ url_for('security_history') }}">Newest events</a>{% if more %} · <a href="{{ url_for('security_history',before=events[-1]._id) }}">Older events</a>{% endif %}</div>

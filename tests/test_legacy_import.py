@@ -75,7 +75,8 @@ def test_settings_home_and_all_sections_are_reachable(env):
     app,db=env;c=owner(app)
     home=get(c,'/settings').data.decode()
     tiles=re.findall(r'<a href="([^"]+)"[^>]*class="settings-tile"',home)
-    assert len(tiles)==16
+    assert len(tiles)==17
+    assert "/security-history" in tiles
     for href in tiles:
         response=get(c,href)
         assert response.status_code==200,href

@@ -39,7 +39,7 @@
                                                                                               name="action"
                                                                                               value="{{ action }}"
                                                                                               {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
-{% set pagetitles = {'register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Settings','profile':'Your organisation','planning':title|default('Planning')} %}
+{% set pagetitles = {'security_history':'Security history','register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Settings','profile':'Your organisation','planning':title|default('Planning')} %}
 <!DOCTYPE html>
 <html lang="en-GB">
     <head>
@@ -84,6 +84,7 @@
                         {% endif %}
                         {% if view=='settings' or view=='review' or (view=='planning' and screen in ['config','notifications','import_review']) %}{% from 'settings_navigation.html' import settings_navigation %}{{ settings_navigation() }}{% endif %}
                         {% if view == "planning" %}{% include "planning.html" %}
+                        {% elif view == "security_history" %}{% include "security_history.html" %}
                         {% elif view == "register" %}
                             <div class="kicker"><i></i> LNER / NETWORK RAIL</div>
                             <h1 id="page-title">Request an account</h1>
