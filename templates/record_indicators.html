@@ -9,5 +9,5 @@
 {%- endmacro %}
 
 {% macro completion_period(record) -%}
-{{ record.get('expected_completion_period') or 'Not scheduled' }}{% if record.get('expected_completion_period') %} <span class="muted">(end of period)</span>{% endif %}
+{{ record.get('expected_completion_period') or 'Not scheduled' }}
 {%- endmacro %}

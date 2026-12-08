@@ -1,0 +1,17 @@
+<p class="intro">Imported records retain their original references and source values. This page shows the checks recorded at import; later edits do not rewrite that snapshot.</p>
+{% for batch in import_batches %}
+<section class="work-card">
+<h2>Import {{ batch._id }}</h2>
+<p>{{ batch.get('status','Prepared') }}{% if batch.get('completed_at') %} · {{ batch.completed_at.strftime('%d %b %Y %H:%M') }} UTC{% endif %}</p>
+<dl class="import-counts">{% for kind,count in batch.counts.items() %}<div><dt>{{ kind|capitalize }}s imported</dt><dd>{{ count }}</dd></div>{% endfor %}</dl>
+<p>{{ batch.get('pending_accounts',0) }} pending accounts created. {{ batch.get('existing_accounts',0) }} existing accounts preserved. No invitations or emails issued by the import.</p>
+<details><summary>Import checks · {{ batch.issues|length }}</summary>
+<div class="table-wrap"><table><thead><tr><th>Reference</th><th>Field</th><th>Check</th></tr></thead><tbody>
+{% for issue in batch.issues %}<tr><td>{% if issue.get('portal_id') in imported_record_ids %}<a href="{{ url_for('planning.detail',rid=issue.portal_id) }}">{{ issue.reference }}</a>{% else %}{{ issue.reference }}{% endif %}</td><td>{{ issue.field|replace('_',' ')|capitalize }}</td><td>{{ issue.reason }}</td></tr>{% endfor %}
+</tbody></table></div></details></section>
+{% else %}<p>No imports recorded.</p>{% endfor %}
+<section class="work-card"><h2>Awaiting correction · {{ staged_records|length }}</h2>
+<p>These source records are preserved, but excluded from live planning and RAG totals until their missing information is resolved.</p>
+{% for item in staged_records %}<details><summary>{{ item.reference }} · {{ item.kind|capitalize }}</summary><p>{{ item.reason }}</p><dl>
+{% for key,value in item.raw.items() if value and not key.startswith('fpp_helptext') %}<dt>{{ key }}</dt><dd class="prose">{{ value }}</dd>{% endfor %}
+</dl></details>{% else %}<p>None.</p>{% endfor %}</section>

@@ -256,7 +256,11 @@ def create_app(config=None, database=None):
                     }
                 )
             except DuplicateKeyError:
-                pass  # A repeated or unauthenticated request must never change an existing account.
+                # Only mark a request against an imported pending account. Never
+                # overwrite identity, membership, credentials or permissions here.
+                users.update_one({'email':email,'status':'pending','legacy_imported':True,
+                                  'access_requested_at':{'$exists':False}},
+                                 {'$set':{'access_requested_at':now()}})
             return redirect(url_for("submitted"), 303)
         return page("register")
 
@@ -443,8 +447,8 @@ def create_app(config=None, database=None):
                 error, code = str(exc), 400
         units = hierarchy.all()
         names = {u['_id']: u['name'] for u in units}
-        section = request.args.get('section', request.form.get('kind', 'organisation'))
-        if section not in LABELS:
+        section = request.args.get('section', request.form.get('kind', 'home'))
+        if section not in (*LABELS, 'home'):
             abort(404)
         return page('settings', units=units, unit_names=names, section=section, list_labels=LABELS, error=error), code
 

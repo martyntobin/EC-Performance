@@ -5,6 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from audit_display import format_history
+from legacy_import import contact_name
 
 SYSTEMS = {'esip':'e-SIP','edison365':'edison.365'}
 
@@ -32,7 +33,7 @@ def workbook(db, plans, system, start, end, decorate):
         linked=list(db.planning_records.find({'plan_id':p['_id'],'archived':False}))
         milestones=[r for r in linked if r['kind']=='milestone']
         def owner(role):
-            return people.get(str(p.get(role+'_id')),p.get(role+'_email') or 'Unassigned')
+            return people.get(str(p.get(role+'_id')),contact_name(p,role) or 'Unassigned')
         summary.append([p['_id'],p['title'],p.get('description',''),p.get('org',''),p.get('function',''),
             p.get('subfunction',''),p.get('system_model_name',''),owner('accountable'),owner('responsible'),
             owner('lead'),p.get('rag'),p.get('expected_completion_period'),p.get('expected_completion_date'),

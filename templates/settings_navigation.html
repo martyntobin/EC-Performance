@@ -1,0 +1,27 @@
+{% macro settings_navigation(cards=false) %}
+{% set entries=[
+('/settings','Settings home','Choose a settings section.'),
+('/settings?section=organisation','Organisations','Manage the organisations in the portal.'),
+('/settings?section=function','Functions','Manage functions within each organisation.'),
+('/settings?section=subfunction','Sub-functions','Manage teams and sub-functions.'),
+('/planning/settings/people','Users and permissions','Manage accounts, roles and reporting access.'),
+('/review','Account approvals','Review requests and prepare activation links.'),
+('/planning/settings/system_model','System Performance Model','Manage model categories.'),
+('/planning/settings/forum','Forums','Manage governance and escalation forums.'),
+('/planning/settings/periods','Rail periods','Manage financial years and period dates.'),
+('/planning/settings/rag','RAG rules','Manage scoring and overdue thresholds.'),
+('/planning/settings/flag','Plan flags','Manage available plan flags.'),
+('/planning/settings/link','Reporting links','Manage links to related reporting tools.'),
+('/planning/powerbi','Power BI','Manage the reporting connection.'),
+('/planning/settings/email','Email templates','Manage templates for manual reminders.'),
+('/planning/notifications','Assignment notifications','Review queued assignment notifications.'),
+('/planning/import-review','Import review','Review migration totals and records needing correction.'),
+('/planning/settings/overview','Usage','View records and users by function.')
+] %}
+{% set current=request.path+('?section='+request.args.get('section') if request.path=='/settings' and request.args.get('section') else '') %}
+{% if cards %}<div class="settings-home-grid">{% else %}<nav class="settings-tabs" aria-label="Settings sections">{% endif %}
+{% for href,label,description in entries if not cards or href!='/settings' %}
+<a href="{{ href }}" {% if current==href %}aria-current="page"{% endif %}{% if cards %} class="settings-tile"{% endif %}>{{ label }}{% if cards %}<small>{{ description }}</small>{% endif %}</a>
+{% endfor %}
+{% if cards %}</div>{% else %}</nav>{% endif %}
+{% endmacro %}

@@ -39,7 +39,7 @@
                                                                                               name="action"
                                                                                               value="{{ action }}"
                                                                                               {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
-{% set pagetitles = {'register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Organisation settings','profile':'Your organisation','planning':title|default('Planning')} %}
+{% set pagetitles = {'register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Settings','profile':'Your organisation','planning':title|default('Planning')} %}
 <!DOCTYPE html>
 <html lang="en-GB">
     <head>
@@ -49,8 +49,8 @@
         <meta name="description"
               content="Account access for East Coast performance planning.">
         <title>{{ pagetitles.get(view,'Account access') }} · Performance Planning Portal</title>
-        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261207-explanations1') }}">
-        <script src="{{ url_for('static',filename='portal.js',v='20261207-explanations1') }}" defer></script>
+        <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261208-plan-layout1') }}">
+        <script src="{{ url_for('static',filename='portal.js',v='20261208-plan-layout1') }}" defer></script>
     </head>
     <body>
         <a class="skip" href="#content">Skip to content</a>
@@ -73,6 +73,7 @@
                             <div class="tabs" aria-label="Account access"><a href="/register"
                                                                              {% if view=='register' %}aria-current="page"{% endif %}>{{ icon("add") }} Request access</a><a href="/login" {% if view=='login' %}aria-current="page"{% endif %}>{{ icon("login") }} Sign in</a></div>
                         {% endif %}
+                        {% if view=='settings' or view=='review' or (view=='planning' and screen in ['config','notifications','import_review']) %}{% from 'settings_navigation.html' import settings_navigation %}{{ settings_navigation() }}{% endif %}
                         {% if view == "planning" %}{% include "planning.html" %}
                         {% elif view == "register" %}
                             <div class="kicker"><i></i> LNER / NETWORK RAIL</div>
@@ -202,7 +203,7 @@
                             <p class="intro">Check the requester’s identity and business need before approving access. Send activation and recovery links only to the registered email address.</p>
                             <div class="filters">{% for key,label in [('pending','Pending'),('invited','Awaiting activation'),('active','Active'),('recovery','Recovery requests'),('declined','Declined'),('revoked','Revoked')] %}<a href="{{ url_for('review',status=key) }}"
                                                                                                                                                                                                                                        {% if key==status %}aria-current="page"{% endif %}>{{ label }} <b>{{ counts[key] }}</b></a>{% endfor %}</div>
-                            <div class="directory">{% for u in records %}<article><div><h2>{{ u.name }}</h2><p>{{ u.email }} · {{ u.org }}{% if u.function %} / {{ u.function }} / {{ u.subfunction }}{% endif %}</p><small>Requested {{ u.created.strftime("%d %b %Y") }}{% if u.role=="admin" %} · Administrator{% endif %}</small></div><div class="actions">
+                            <div class="directory">{% for u in records %}<article><div><h2>{{ u.name }}</h2><p>{{ u.email }} · {{ u.org }}{% if u.function %} / {{ u.function }} / {{ u.subfunction }}{% endif %}</p><small>{% if u.legacy_imported and not u.access_requested_at %}Imported · awaiting access request{% else %}Requested {{ (u.access_requested_at or u.created).strftime('%d %b %Y') }}{% endif %}{% if u.role=="admin" %} · Administrator{% endif %}</small></div><div class="actions">
                                 {% if status in ["pending","declined","revoked"] %}{{ reviewbutton(u,'approve','Approve and create link') }}{% endif %}
                                 {% if status=="pending" %}{{ reviewbutton(u,'decline','Decline','Decline this request?') }}{% elif status=="invited" %}{{ reviewbutton(u,'reissue','Reissue link') }}{% elif status=="recovery" and (u.role!="admin" or g.user.owner) %}{{ reviewbutton(u,'reset','Issue recovery link') }}{% endif %}
                                 {% if status in ["active","invited"] and not u.owner and (u.role!="admin" or g.user.owner) %}{{ reviewbutton(u,'revoke','Revoke access','Revoke access and invalidate all sessions?') }}{% endif %}

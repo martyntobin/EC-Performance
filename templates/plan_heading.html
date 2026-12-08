@@ -1,0 +1,14 @@
+<header class="plan-record-heading">
+<div class="plan-heading-main">
+<h1 id="page-title">{{ record.title }}</h1>
+<div class="record-meta">{{ badge(record.rag,record.get('rag_explanation','')) }}<span>Plan</span><span>Revision {{ record.revision }}</span>{% if record.archived %}<strong>Archived</strong>{% endif %}</div>
+<p class="intro">{{ record.org }} / {{ record.function }} / {{ record.subfunction }}</p>
+{% include 'record_actions.html' %}
+</div>
+<dl class="plan-heading-summary" aria-label="Plan ownership and expected completion">
+{% for role,label in [('accountable','Accountable'),('responsible','Responsible'),('lead','Performance lead')] %}
+<div><dt>{{ label }}</dt><dd>{{ record[role+'_name'] }}</dd></div>
+{% endfor %}
+<div><dt>Expected completion year and period</dt><dd>{{ completion_period(record) }}</dd></div>
+</dl>
+</header>

@@ -48,7 +48,7 @@ def test_owner_validation_navigation_and_breadcrumbs(env):
     page=get(c,'/settings').data
     assert b'<a href="/workspace">East Coast</a>' in page
     assert b'<a href="/workspace">Planning workspace</a>' in page
-    assert b'aria-current="page">Organisation settings' in page
+    assert b'aria-current="page">Settings' in page
     assert b'href="/planning/milestone"' not in page
     with pytest.raises(ValueError):
         normalise_email('user@example.com\r\nBcc: other@example.com')
@@ -66,7 +66,7 @@ def test_operator_seeding_preserves_edits_and_add_new(env):
     assert db.org_units.find_one({'_id':'org-lumo'})['active'] is False
     assert post(c,'/settings',{'action':'create','kind':'organisation','name':'Example operator'}).status_code==303
     assert db.org_units.find_one({'name':'Example operator'})
-    assert b'Add new organisation' in get(c,'/settings').data
+    assert b'Add new organisation' in get(c,'/settings?section=organisation').data
 
 
 def test_overview_is_personal_and_prioritises_outstanding(env):

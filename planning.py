@@ -18,6 +18,7 @@ from itsdangerous import URLSafeSerializer, BadSignature
 from plan_timeline import build_timeline
 from route_overview import geography, parse_headcodes, UNKNOWN_AREA
 from audit_display import format_history
+from legacy_import import contact_name
 from delivery import (plan_delivery, milestone_delivery, ATTENTION_TYPES, overdue_reason,
                       risk_explanation, action_explanation, rollup_explanation)
 from subscription_reports import SYSTEMS as SUBSCRIPTION_SYSTEMS, workbook as subscription_workbook
@@ -205,11 +206,13 @@ def register_planning(app, db, hierarchy, protected, page):
         if r['kind']=='opportunity': r['system_model_name']=WSM_MODELS.get(r.get('wsm_area'),'Unclassified')
 
         if r['kind'] == 'plan':
-            ms = list(records.find({'kind': 'milestone', 'plan_id': r['_id'], 'archived': False}))
-            r.update(plan_completion(ms,list(periods.find())))
+            linked_query={'plan_id': r['_id']}
+            if not r.get('archived'): linked_query['archived']=False
+            ms = list(records.find({**linked_query,'kind':'milestone'}))
+            r.update(plan_completion([{**m,'archived':False} for m in ms],list(periods.find())))
             r['due_date'] = r['expected_completion_date']
             r['expected_completion_display'] = r['expected_completion_period'] or 'Not scheduled'
-            linked=list(records.find({'plan_id':r['_id'],'archived':False}))
+            linked=list(records.find(linked_query))
             r.update(plan_delivery(r,linked,list(periods.find()),today(),config))
         elif r['kind'] == 'milestone':
             r.update(milestone_delivery(r,list(periods.find()),today(),config['grace_days']))
@@ -226,8 +229,16 @@ def register_planning(app, db, hierarchy, protected, page):
             r['rag'] = None
         r.update(hierarchy.profile(r) or {})
         owner_id = r.get('owner_id') or r.get('responsible_id')
-        person = db.users.find_one({'_id': ObjectId(owner_id)}, {'name': 1}) if owner_id and ObjectId.is_valid(owner_id) else None
-        r['owner_name'] = person['name'] if person else (r.get('owner_email') or r.get('responsible_email') or r.get('external_owner') or 'Unassigned')
+        if r['kind']=='plan':
+            roles=('accountable','responsible','lead')
+            ids=[ObjectId(r[role+'_id']) for role in roles if r.get(role+'_id') and ObjectId.is_valid(r[role+'_id'])]
+            names={str(p['_id']):p['name'] for p in db.users.find({'_id':{'$in':ids}}, {'name':1})}
+            for role in roles:
+                r[role+'_name']=names.get(str(r.get(role+'_id')),contact_name(r,role) or 'Unassigned')
+            r['owner_name']=r['responsible_name']
+        else:
+            person = db.users.find_one({'_id': ObjectId(owner_id)}, {'name': 1}) if owner_id and ObjectId.is_valid(owner_id) else None
+            r['owner_name'] = person['name'] if person else (contact_name(r,'owner') or contact_name(r,'responsible') or 'Unassigned')
         r['assignment_pending'] = bool((r.get('owner_email') or r.get('responsible_email')) and not owner_id)
         return r
 
@@ -250,7 +261,8 @@ def register_planning(app, db, hierarchy, protected, page):
     def dashboard():
         uid = str(g.user['_id'])
         personal = list(records.find({'archived': False, '$or': [
-            {key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]}))
+            *[{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')],
+            {'kind':'risk','additional_owners.email':g.user['email']}]}))
         plans = [decorate(r) for r in personal if r['kind'] == 'plan']
         risks = [decorate(r) for r in personal if r['kind'] == 'risk' and r['status'] != 'Closed']
         actions = [decorate(r) for r in personal if r['kind'] == 'action' and r['status'] != 'Closed']
@@ -408,7 +420,9 @@ def register_planning(app, db, hierarchy, protected, page):
         if request.args.get('mine') and kind!='plan':
             uid = str(g.user['_id'])
             if kind=='opportunity': query['created_by']=uid
-            if kind!='opportunity': query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
+            if kind!='opportunity':
+                query['$or'] = [{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')]
+                if kind=='risk': query['$or'].append({'additional_owners.email':g.user['email']})
         if request.args.get('plan_id'):
             query['plan_id'] = request.args['plan_id']
         if kind == 'plan' and request.args.get('system_model_id'):
@@ -710,7 +724,9 @@ def register_planning(app, db, hierarchy, protected, page):
     @protected
     def detail(rid):
         record = decorate(get_record(rid))
-        linked = [decorate(r) for r in records.find({'plan_id': rid, 'archived': False}).sort('updated', -1)] if record['kind'] == 'plan' else []
+        linked_query={'plan_id':rid}
+        if not record.get('archived'): linked_query['archived']=False
+        linked = [decorate(r) for r in records.find(linked_query).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent,
                       source_problem=records.find_one({'_id':record.get('source_problem_id'), 'kind':'opportunity'}) if record.get('source_problem_id') else None,
@@ -1085,6 +1101,15 @@ def register_planning(app, db, hierarchy, protected, page):
                 recipients.append({'name':person['name'], 'email':person['email'], 'count':len(assigned),
                     'mailto':'mailto:'+person['email']+'?'+urlencode({'subject':template['subject'],'body':body})})
         return render('reminders', title='Reminder drafts', recipients=recipients, reminder_kind=kind)
+
+    @bp.get('/planning/import-review')
+    @protected(admin=True)
+    def import_review():
+        batches=list(db.legacy_imports.find({}, {'source_files':0}).sort('created',-1).limit(20))
+        ids=[issue.get('portal_id') for batch in batches for issue in batch.get('issues',[]) if issue.get('portal_id')]
+        found={r['_id'] for r in records.find({'_id':{'$in':ids}},{'_id':1})}
+        return render('import_review',title='Import review',import_batches=batches,
+                      imported_record_ids=found,staged_records=list(db.legacy_import_staging.find().sort('reference',1)))
 
     app.register_blueprint(bp)
     app.extensions['planning'] = {'reconcile': reconcile, 'dashboard': dashboard}

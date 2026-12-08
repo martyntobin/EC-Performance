@@ -57,9 +57,9 @@ def test_plan_completion_tracks_latest_nonarchived_milestone(env):
     page=get(c,'/planning/plan?view=all').data
     assert b'Expected completion year and period' in page
     assert db.planning_periods.find_one({'_id':'2028-P01'})['name'].encode() in page
-    assert b'(end of period)' in page
+    assert b'(end of period)' not in page
     detail=get(c,'/planning/record/'+plan['_id']).data
-    assert b'Expected completion year and period' in detail and b'(end of period)' in detail
+    assert b'Expected completion year and period' in detail and b'(end of period)' not in detail
     db.planning_records.update_one({'_id':last['_id']},{'$set':{'archived':True}})
     row=next(r for r in reporting_data(db)['records'] if r['_id']==plan['_id'])
     assert row['expected_completion_date']==db.planning_periods.find_one({'_id':'2027-P12'})['end']
