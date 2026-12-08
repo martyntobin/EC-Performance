@@ -6,6 +6,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from audit_display import format_history
 from legacy_import import contact_name
+from scoring import is_closed
 
 SYSTEMS = {'esip':'e-SIP','edison365':'edison.365'}
 
@@ -21,12 +22,12 @@ def workbook(db, plans, system, start, end, decorate):
     summary.append([subtitle])
     summary.append(['Plan ID','Plan','Description','Organisation','Function','Sub-function','System Performance Model',
                     'Accountable','Responsible','Performance lead','RAG','Expected completion year and period',
-                    'Period end date','Milestones','Outstanding milestones','Risks','Open actions','Archived','Updated (UTC)','Review state','Last reviewed','Review due','Missed original milestones','Slipped milestones','Repeated movement milestones','Latest progress','Next step','Blocker / decision needed','Route area','Specific location','Headcodes'])
+                    'Period end date','Milestones','Outstanding milestones','Risks','Open actions','Archived','Updated (UTC)','Review state','Last reviewed','Review due','Missed original milestones','Slipped milestones','Repeated movement milestones','Latest progress','Next step','Blocker / decision needed','Route area','Specific location','Headcodes','Plan reference'])
     changes.append([SYSTEMS[system]+' — recorded changes'])
     changes.append(['All recorded changes in the selected dates for currently subscribed plans and their linked records.'])
     changes.append([subtitle])
     changes.append(['Plan ID','Plan','Record ID','Record','When (UK)','Changed by','Change source','Event',
-                    'Field','Before','After','Reason / note'])
+                    'Field','Before','After','Reason / note','Plan reference','Record reference'])
     people={str(p['_id']):p.get('name','Unknown person') for p in db.users.find({}, {'name':1})}
     for plan in plans:
         p=decorate(plan)
@@ -38,15 +39,15 @@ def workbook(db, plans, system, start, end, decorate):
             p.get('subfunction',''),p.get('system_model_name',''),owner('accountable'),owner('responsible'),
             owner('lead'),p.get('rag'),p.get('expected_completion_period'),p.get('expected_completion_date'),
             len(milestones),sum(m.get('status')!='Complete' for m in milestones),
-            sum(r['kind']=='risk' for r in linked),sum(r['kind']=='action' and r.get('status')!='Closed' for r in linked),
-            'Yes' if p.get('archived') else 'No',p.get('updated').isoformat() if p.get('updated') else '',p.get('review_state'),p.get('last_reviewed_date'),p.get('review_due_date'),p.get('missed_original_milestones'),p.get('slipped_milestones'),p.get('repeated_movement_milestones'),p.get('progress_summary',''),p.get('next_step',''),p.get('blocker',''),p.get('route_area',''),p.get('specific_location',''),p.get('headcodes_display','')])
+            sum(r['kind']=='risk' for r in linked),sum(r['kind']=='action' and not is_closed(r) for r in linked),
+            'Yes' if p.get('archived') else 'No',p.get('updated').isoformat() if p.get('updated') else '',p.get('review_state'),p.get('last_reviewed_date'),p.get('review_due_date'),p.get('missed_original_milestones'),p.get('slipped_milestones'),p.get('repeated_movement_milestones'),p.get('progress_summary',''),p.get('next_step',''),p.get('blocker',''),p.get('route_area',''),p.get('specific_location',''),p.get('headcodes_display',''),p.get('reference','')])
         for event in format_history(plan,db):
             if not start.timestamp() <= event['sort_at'] < end.timestamp(): continue
             if not event['changes'] and not event['message'] and event.get('action')=='Updated': continue
             for change in event['changes'] or [dict(label='',before='',after='')]:
                 changes.append([p['_id'],p['title'],event['record_id'],event['record_label'],event['at'],
                     event['name'],event['actor_type'],event['summary'],change['label'],
-                    '' if event['created'] else change['before'],change['after'],event['message']])
+                    '' if event['created'] else change['before'],change['after'],event['message'],p.get('reference',''),event.get('record_reference','')])
     for sheet in book:
         sheet.freeze_panes='C5'
         sheet.auto_filter.ref=f'A4:{get_column_letter(sheet.max_column)}{sheet.max_row}'

@@ -1,6 +1,6 @@
 <form class="scope-filters action-filters" method="get">
   <input type="hidden" name="view" value="{{ 'mine' if mine_only else 'all' }}">
-  {% if request.args.get('outstanding') %}<input type="hidden" name="outstanding" value="1">{% endif %}
+  {% include 'work_status_filter.html' %}
   <label class="field"><span>Forum</span><select name="forum_id">
     <option value="">All forums</option>
     <option value="__none__" {% if request.args.get('forum_id')=='__none__' %}selected{% endif %}>Not specified</option>

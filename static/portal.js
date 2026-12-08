@@ -386,3 +386,16 @@ document.querySelector('[data-save-reviews]')?.addEventListener('click',async ev
   window.addEventListener('scroll',event=>{if(active && !tip.contains(event.target))place(active);},true);
   document.addEventListener('close',hide,true);
 })();
+
+// Print the meeting report using the browser's accessible print/PDF dialog.
+document.querySelector('[data-print-report]')?.addEventListener('click', () => window.print());
+// Reinforce server-side status-change validation in the edit/create form.
+document.querySelectorAll('.planning-form').forEach(form => {
+  const status = form.querySelector('select[name="status"]');
+  const note = form.querySelector('textarea[name="comment"]');
+  if (!status || !note) return;
+  const original = status.value;
+  const existing = !!form.querySelector('input[name="revision"]');
+  const sync = () => { note.required = existing ? status.value !== original : ['Closed','Complete','Completed'].includes(status.value); };
+  status.addEventListener('change', sync); sync();
+});

@@ -4,6 +4,12 @@ from decimal import Decimal, ROUND_HALF_UP
 
 MILESTONE_STATUSES = ('Not Started', 'Delayed', 'Started On-Track', 'Started - Minor Issue', 'Started - Major Issue', 'Complete')
 OVERDUE = 'System Change - Overdue'
+CLOSED_STATUSES = ('Closed', 'Complete', 'Completed')
+
+
+def is_closed(record):
+    return record.get('status') in CLOSED_STATUSES
+
 MILESTONE_RAG = {'Not Started': 'Green', 'Delayed': 'Amber', 'Started On-Track': 'Green',
                  'Started - Minor Issue': 'Amber', 'Started - Major Issue': 'Red', OVERDUE: 'Red', 'Complete': 'Green'}
 SCORES = {'Green': 1, 'Amber': 2, 'Red': 3, 'Complete': 1}
@@ -41,7 +47,7 @@ def risk_rollup(risks, rules):
 
 
 def action_rag(action, as_of):
-    return 'Red' if action['status'] != 'Closed' and action['due_date'] < as_of.isoformat() else 'Green'
+    return 'Red' if not is_closed(action) and action['due_date'] < as_of.isoformat() else 'Green'
 
 
 def individual_plan(milestones, period_ids):

@@ -25,7 +25,7 @@ def build_timeline(plan, records, periods, today):
             undated.append(record)
             continue
         rows.append({**record, 'start': date.fromisoformat(start), 'end': date.fromisoformat(end), 'date_label': label,
-                     'done': record.get('status') in ('Complete', 'Closed')})
+                     'done': record.get('status') in ('Complete', 'Completed', 'Closed')})
     if not rows:
         return {'rows': [], 'undated': undated}
     # Keep the rail-year baseline stable even when only a late milestone exists.

@@ -18,6 +18,11 @@ LABELS = {
 EMPTY = (None, '', [], {})
 
 
+def public_actor(name):
+    return {'Previous portal — author not supplied': 'Author not supplied',
+            'System (previous portal)': 'System', 'Legacy import': 'Data import'}.get(name, name)
+
+
 def _format_record_history(record, db):
     cache = {}
     def lookup(collection, value, fallback, label='name'):
@@ -30,13 +35,15 @@ def _format_record_history(record, db):
 
     def display(key, value, snapshot):
         if value in EMPTY: return 'Not set'
+        if key == 'status' and record.get('kind') == 'action' and value in ('Closed', 'Completed'):
+            return 'Complete'
         if key in ('org_id','function_id','subfunction_id'):
             name = key[:-3]
             return snapshot.get(name) or lookup('org_units',value,'Previous selection unavailable')
         if key in ('owner_id','accountable_id','responsible_id','lead_id'):
             return lookup('users',value,snapshot.get(key[:-3]+'_email') or 'Previous person unavailable')
         if key in ('period_id','original_period_id','last_review_period_id'): return lookup('planning_periods',value,'Previous period unavailable')
-        if key in ('plan_id','source_problem_id'): return lookup('planning_records',value,'Previous record unavailable','title')
+        if key in ('plan_id','source_problem_id'): return lookup('planning_records',value,'Record unavailable','reference')
         if key in ('system_model_id','forum_id'): return lookup('planning_lookups',value,'Previous selection unavailable')
         if key=='flags': return ', '.join(lookup('planning_lookups',v,'Previous flag unavailable') for v in value)
         if isinstance(value,bool): return 'Yes' if value else 'No'
@@ -60,10 +67,15 @@ def _format_record_history(record, db):
             if key.endswith('_email') and key[:-6]+'_id' in keys:
                 idkey=key[:-6]+'_id'
                 if before.get(idkey) or after.get(idkey): continue
-            if key.startswith('_') or key in ('revision','updated','assignment_events','baseline_source'): continue
+            if key.startswith('_') or key in ('revision','updated','assignment_events','baseline_source','closed_at','closed_by','closure_comment'): continue
             changes.append({'label':LABELS.get(key,key.replace('_',' ').capitalize()),
                             'before':display(key,old,before), 'after':display(key,new,after)})
         action=event.get('action','Updated')
+        message=event.get('message','')
+        if action == 'Imported from previous planning system':
+            action = 'Record imported'
+            message = ('Import time is not the original creation or last review date. '
+                       'Source values are retained. Earlier change dates and reasons were not supplied.')
         summary = ('Created ' + ('problem statement' if record.get('kind')=='opportunity' else record.get('kind','record'))) if created else action
         if action=='Updated' and changes:
             summary='Changed '+', '.join(c['label'].lower() for c in changes[:3])
@@ -73,8 +85,10 @@ def _format_record_history(record, db):
             if at.tzinfo is None: at=at.replace(tzinfo=ZoneInfo('UTC'))
             at=at.astimezone(ZoneInfo('Europe/London')).strftime('%d %b %Y at %H:%M %Z')
         if event.get('legacy_undated'): at='Original date not supplied'
-        events.append({'actor_type':'Automatic' if event.get('by')=='system' else 'Imported' if event.get('legacy_comment') else 'User','action':event.get('action',''), 'sort_at':event.get('at').replace(tzinfo=ZoneInfo('UTC')).timestamp() if event.get('at') else 0,'record_label':('Problem statement' if record.get('kind')=='opportunity' else record.get('kind','Record').capitalize())+' · '+record.get('title','Untitled'),'record_id':record.get('_id'), 'summary':summary,'name':event.get('name','System'),'at':at,
-                       'message':event.get('message',''),'created':created,'changes':changes})
+        label = ('Problem statement' if record.get('kind')=='opportunity' else record.get('kind','Record').capitalize())+' · '+record.get('title','Untitled')
+        if record.get('reference'): label = record['reference'] + ' · ' + label
+        events.append({'actor_type':'Automatic' if event.get('by')=='system' else 'Imported' if event.get('legacy_comment') else 'User','action':action, 'sort_at':event.get('at').replace(tzinfo=ZoneInfo('UTC')).timestamp() if event.get('at') else 0,'record_label':label,'record_id':record.get('_id'), 'record_reference':record.get('reference',''), 'summary':summary,'name':public_actor(event.get('name','System')),'at':at,
+                       'message':message,'created':created,'changes':changes})
     return events
 
 

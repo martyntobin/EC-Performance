@@ -1,0 +1,15 @@
+<section class="work-card close-record">
+  <h2>{{ record.title }}</h2>
+  <p>{{ 'Explain why this risk can be closed and any remaining controls.' if record.kind=='risk' else 'Describe what was completed and the outcome.' }} Your comment will be saved with the status change{% if record.get('plan_id') %} and included in the linked plan’s audit history{% endif %}.</p>
+  <form method="post" class="stack">
+    {{ csrf() }}
+    <input type="hidden" name="revision" value="{{ request.form.get('revision',record.revision) }}">
+    <label class="field"><span>{{ 'Closure comment' if record.kind=='risk' else 'Completion comment' }} <small>Required</small></span>
+      <textarea name="comment" rows="4" maxlength="5000" required>{{ request.form.get('comment','') }}</textarea>
+    </label>
+    <div class="form-actions">
+      <button class="primary">{{ close_label }}</button>
+      <a data-return-link href="{{ navigation.back_url or nav_url('planning.detail',rid=record._id) }}">Cancel</a>
+    </div>
+  </form>
+</section>

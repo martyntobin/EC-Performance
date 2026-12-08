@@ -1,6 +1,8 @@
 """Approved-user planning workspace. All writes are permission checked and audited."""
 import csv
 from navigation import nav_url
+from record_references import RecordReferences
+from progress_report import build_progress
 import io
 import json
 import re
@@ -18,7 +20,7 @@ from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
 from route_overview import geography, parse_headcodes, UNKNOWN_AREA
-from audit_display import format_history
+from audit_display import format_history, public_actor
 from legacy_import import contact_name
 from delivery import (plan_delivery, milestone_delivery, ATTENTION_TYPES, overdue_reason,
                       risk_explanation, action_explanation, rollup_explanation)
@@ -27,7 +29,7 @@ from milestone_schedule import baseline, schedule_report, plan_completion, FIELD
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
-                     individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
+                     CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
 KINDS = {'plan': 'Plans', 'milestone': 'Milestones', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Problem Statements'}
 TEXT_FIELDS = {
@@ -109,6 +111,9 @@ def register_planning(app, db, hierarchy, protected, page):
     bp = Blueprint('planning', __name__)
     assignments = app.extensions['assignments']
     records, periods, settings, lookups, reports = db.planning_records, db.planning_periods, db.planning_settings, db.planning_lookups, db.pbr_reports
+    references = RecordReferences(db)
+    references.create_index()
+    app.jinja_env.filters['public_actor'] = public_actor
     records.create_index([('kind', 1), ('archived', 1), ('updated', -1)])
     records.create_index([('plan_id', 1), ('kind', 1)])
     records.create_index([('owner_id', 1), ('kind', 1)])
@@ -143,7 +148,7 @@ def register_planning(app, db, hierarchy, protected, page):
         record = records.find_one(criteria)
         if not record:
             abort(404)
-        return record
+        return references.ensure(record)
 
     def period_context(selected=None):
         ordered = list(periods.find().sort('start', 1))
@@ -176,7 +181,11 @@ def register_planning(app, db, hierarchy, protected, page):
     def context(**kwargs):
         people = list(db.users.find({'status': 'active'}, {'name': 1, 'email': 1, 'org': 1, 'org_id': 1, 'function_id': 1, 'subfunction_id': 1}).sort('name', 1))
         ps, current, ids = period_context()
-        return dict(rollup_explanation=rollup_explanation, attention_types=ATTENTION_TYPES, subscription_systems=SUBSCRIPTION_SYSTEMS, schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
+        used_org_unit_ids = set()
+        if kwargs.get('screen') in ('list', 'reports'):
+            for item in records.find({'archived': False}, {'org_id':1, 'function_id':1, 'subfunction_id':1}):
+                used_org_unit_ids.update(item.get(k) for k in ('org_id', 'function_id', 'subfunction_id') if item.get(k))
+        return dict(used_org_unit_ids=used_org_unit_ids, is_closed=is_closed, rollup_explanation=rollup_explanation, attention_types=ATTENTION_TYPES, subscription_systems=SUBSCRIPTION_SYSTEMS, schedule_summary=lambda record:schedule_report(record,list(periods.find())), readable_history=lambda record:format_history(record,db), kinds=KINDS, people=people, person_names={str(p['_id']): p['name'] for p in people},
                     periods=ps, current_period=current, can_edit=g.user['role'] in ('admin', 'member'),
                     can_report=g.user['role'] == 'admin' or (g.user['role'] == 'member' and g.user.get('pbr_access', False)),
                     lookup_items=list(lookups.find({'active': True}).sort('name', 1)),
@@ -196,7 +205,7 @@ def register_planning(app, db, hierarchy, protected, page):
         return query
 
     def decorate(record, pids=None, config=None):
-        r = dict(record)
+        r = dict(references.ensure(record))
         r.pop('delivery_confidence', None)
         config = config or rules()
         model_source = r if r['kind'] == 'plan' else (records.find_one({'_id': r.get('plan_id'), 'kind': 'plan'}) or {})
@@ -225,7 +234,7 @@ def register_planning(app, db, hierarchy, protected, page):
         elif r['kind'] == 'action':
             r['rag'] = action_rag(r, today())
             r['rag_explanation'] = action_explanation(r, today())
-            r['display_status'] = 'Late' if r['rag'] == 'Red' else r['status']
+            r['display_status'] = 'Complete' if is_closed(r) else 'Late' if r['rag'] == 'Red' else r['status']
         else:
             r['rag'] = None
         r.update(hierarchy.profile(r) or {})
@@ -252,7 +261,7 @@ def register_planning(app, db, hierarchy, protected, page):
         config = rules()
         calendar=list(periods.find())
         milestones = [{**r,**milestone_delivery(r,calendar,today(),config['grace_days'])} for r in scoped if r['kind']=='milestone' and (r['period_id'] in pids or r['status']!='Complete')]
-        risks = [r for r in scoped if r['kind'] == 'risk' and r['status'] != 'Closed' and (not period or r['from_date'] <= period['end'] and r['to_date'] >= period['start'])]
+        risks = [r for r in scoped if r['kind'] == 'risk' and not is_closed(r) and (not period or r['from_date'] <= period['end'] and r['to_date'] >= period['start'])]
         actions = [r for r in scoped if r['kind'] == 'action']
         plan, risk = plan_rollup(milestones, config), risk_rollup(risks, config)
         action = ('Red' if any(action_rag(r, today()) == 'Red' for r in actions) else 'Green') if actions else None
@@ -263,19 +272,16 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.get('/planning')
     @protected
     def dashboard():
-        uid = str(g.user['_id'])
         personal = list(records.find({'archived': False, '$or': [
-            *[{key: uid} for key in ('owner_id', 'accountable_id', 'responsible_id', 'lead_id')],
-            {'kind':'risk','additional_owners.email':g.user['email']}]}))
+            {'kind':kind, **my_work_query(kind)} for kind in ('plan','risk','action')]}))
         plans = [decorate(r) for r in personal if r['kind'] == 'plan']
-        risks = [decorate(r) for r in personal if r['kind'] == 'risk' and r['status'] != 'Closed']
-        actions = [decorate(r) for r in personal if r['kind'] == 'action' and r['status'] != 'Closed']
+        risks = [decorate(r) for r in personal if r['kind'] == 'risk' and not is_closed(r)]
+        actions = [decorate(r) for r in personal if r['kind'] == 'action' and not is_closed(r)]
         current = today().isoformat()
-        ends = {p['_id']: p['end'] for p in periods.find({}, {'end': 1})}
         for plan in plans:
             outstanding = list(records.find({'kind': 'milestone', 'plan_id': plan['_id'], 'archived': False, 'status': {'$ne': 'Complete'}}))
             plan['outstanding'] = len(outstanding)
-            plan['overdue'] = sum(ends.get(m['period_id'], '9999') < current for m in outstanding)
+            plan['overdue'] = plan['overdue_milestones']
         plans.sort(key=lambda r: (-r['overdue'], -r['outstanding'], r['title'].casefold()))
         risks.sort(key=lambda r: (-r['residual_score'], r['title'].casefold()))
         actions.sort(key=lambda r: (r['due_date'], r['title'].casefold()))
@@ -283,6 +289,23 @@ def register_planning(app, db, hierarchy, protected, page):
         return render('dashboard', title='My workspace', groups=groups,
             overdue_actions=sum(r['due_date'] < current for r in actions),
             overdue_milestones=sum(r['overdue'] for r in plans), today_date=current)
+
+    @bp.get('/planning/progress-report')
+    @protected
+    def progress_report():
+        calendar, selected, _ = period_context(request.args.get('period_id') or None)
+        if selected is None:
+            selected = max((p for p in calendar if p['start'] <= today().isoformat()), key=lambda p:p['start'], default=calendar[0])
+        area = request.args.get('area', '')
+        if area and area not in (*LDG_AREAS, UNKNOWN_AREA): abort(400)
+        scope = request.args.get('view', 'all')
+        if scope not in ('mine', 'all'): abort(400)
+        # One read for records and their audit fields; avoid a database round trip per plan/child.
+        data = list(records.find({'archived':False}, {'legacy_source':0, 'comments':0, 'assignment_events':0, '_initial_milestones':0}))
+        report = build_progress(data, calendar, list(db.users.find({}, {'name':1,'email':1})), rules(), today(), selected,
+                                mine=g.user if scope=='mine' else None, area=area)
+        return render('progress_report', title='Progress report', progress=report, selected_period=selected['_id'],
+                      report_scope=scope, report_area=area, report_areas=(*LDG_AREAS, UNKNOWN_AREA))
 
     def my_plan_query():
         uid,email=str(g.user['_id']),g.user.get('email')
@@ -350,7 +373,7 @@ def register_planning(app, db, hierarchy, protected, page):
             if p['needs_attention']: rows.append(p)
         rows.sort(key=lambda p:(-(p['rag']=='Red'),-p['missed_original_milestones'],-p['overdue_milestones'],-len(p['attention_flags']),p['title'].casefold()))
         unlinked=[]
-        for r in records.find({**scope_query(request.args),'kind':{'$in':['action','risk']},'plan_id':{'$in':[None,'']},'status':{'$ne':'Closed'}}):
+        for r in records.find({**scope_query(request.args),'kind':{'$in':['action','risk']},'plan_id':{'$in':[None,'']},'status':{'$nin':list(CLOSED_STATUSES)}}):
             if request.args.get('area') or request.args.get('system_model_id'): continue
             if request.args.get('view')=='mine' and r.get('owner_id')!=str(g.user['_id']) and r.get('owner_email')!=g.user.get('email'): continue
             item=decorate(r)
@@ -452,9 +475,12 @@ def register_planning(app, db, hierarchy, protected, page):
         query=scope_query({} if kind in ('opportunity','action') else request.args)
         query['kind']=kind
         if not active_export and request.args.get('archived')=='1': query['archived']=True
-        if request.args.get('outstanding') and kind in ('risk','action'): query['status']={'$ne':'Closed'}
+        if kind in ('risk', 'action'):
+            status_filter = request.args.get('status') or 'open'
+            if status_filter == 'open': query['status'] = {'$nin': list(CLOSED_STATUSES)}
+            elif status_filter == 'closed': query['status'] = {'$in': list(CLOSED_STATUSES)}
+            elif status_filter != 'all': abort(400)
         term=request.args.get('q','').strip()[:120]
-        if term and kind!='action': query['title']={'$regex':re.escape(term),'$options':'i'}
         if kind in ('plan','risk','action') and request.args.get('view')!='all':
             query.update(my_work_query(kind))
         if kind=='opportunity' and request.args.get('mine'): query['created_by']=str(g.user['_id'])
@@ -468,6 +494,9 @@ def register_planning(app, db, hierarchy, protected, page):
             if forum: query['forum_id']={'$in':['',None]} if forum=='__none__' else forum
             if request.args.get('owner'):
                 query={'$and':[query,selected_owner_query(request.args['owner'])]}
+        if term and kind != 'action':
+            search = {'$regex': re.escape(term), '$options': 'i'}
+            query = {'$and': [query, {'$or': [{'title': search}, {'reference': search}]}]}
         return query
 
     @bp.get('/planning/<kind>')
@@ -488,6 +517,18 @@ def register_planning(app, db, hierarchy, protected, page):
                       action_owners=action_owner_choices() if kind=='action' else [],
                       action_forums=list(lookups.find({'kind':'forum'},{'name':1,'active':1}).sort('name',1)) if kind=='action' else [],
                       prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)
+
+    def closure_values(kind, value, old, comment):
+        if kind not in ('risk', 'action'):
+            return {}
+        if is_closed(value) and not is_closed(old or {}):
+            if not comment:
+                raise ValueError('Add a comment explaining why the risk is closed.' if kind == 'risk'
+                                 else 'Add a comment explaining how the action was completed.')
+            return {'closed_at': stamp(), 'closed_by': str(g.user['_id']), 'closure_comment': comment}
+        if old and is_closed(old) and not is_closed(value):
+            return {'closed_at': None, 'closed_by': '', 'closure_comment': ''}
+        return {}
 
     def payload(kind, form, old=None):
         location_values={}
@@ -580,8 +621,12 @@ def register_planning(app, db, hierarchy, protected, page):
                 value['status'] = form.get('status', 'New')
                 if value['priority'] not in ('Low', 'Medium', 'High') or value['status'] not in OPPORTUNITY_STATUSES:
                     raise ValueError('Select a valid priority and status.')
-            if kind in ('risk', 'action') and value['status'] not in ('Open', 'Closed'):
-                raise ValueError('Select Open or Closed; Late is calculated automatically.')
+            if kind in ('risk', 'action'):
+                if is_closed(value): value['status'] = 'Closed'
+                if value['status'] not in ('Open', 'Closed'):
+                    raise ValueError('Select Open or Complete; Late is calculated automatically.' if kind == 'action'
+                                     else 'Select Open or Closed.')
+                value.update(closure_values(kind, value, old, text(form, 'comment', 'Comment')))
             membership = hierarchy.profile(linked) if linked else None
             if kind == 'action' and value.get('owner_id'):
                 person = db.users.find_one({'_id': ObjectId(value['owner_id'])})
@@ -621,10 +666,14 @@ def register_planning(app, db, hierarchy, protected, page):
 
     def persist_new_plan(plan):
         # Retain prepared children until every insert succeeds; deterministic IDs make retries safe.
+        plan = references.prepare(plan)
         records.update_one({'_id':plan['_id']},{'$setOnInsert':plan},upsert=True)
         saved = records.find_one({'_id':plan['_id']})
+        references.ensure(saved)
         for child in saved.get('_initial_milestones',[]):
+            child = references.prepare(child)
             records.update_one({'_id':child['_id']},{'$setOnInsert':child},upsert=True)
+            references.ensure(records.find_one({'_id':child['_id']}))
             assignments.queue_record(child['_id'])
         records.update_one({'_id':plan['_id']},{'$unset':{'_initial_milestones':''}})
         assignments.queue_record(plan['_id'])
@@ -644,9 +693,12 @@ def register_planning(app, db, hierarchy, protected, page):
         if request.method == 'POST':
             try:
                 value = payload(kind, request.form)
+                note = text(request.form, 'comment', 'Comment') if kind in ('risk', 'action') else ''
                 record = {'_id': uuid.uuid4().hex, 'kind': kind, **value, 'revision': 1, 'archived': False,
                           'created': stamp(), 'updated': stamp(), 'created_by': str(g.user['_id']),
-                          'history': [event('Created', after=value)], 'comments': [], 'assignment_events': assignments.events(value, None, g.user)}
+                          'history': [event('Created', after=value, message=note)],
+                          'comments': [{'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}] if note else [],
+                          'assignment_events': assignments.events(value, None, g.user)}
                 if kind == 'plan':
                     token = request.form.get('creation_token')
                     if token:
@@ -659,6 +711,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     record['_initial_milestones'] = initial_milestones(record,request.form)
                     persist_new_plan(record)
                 else:
+                    record = references.prepare(record)
                     records.insert_one(record)
                     assignments.queue_record(record['_id'])
                 flash(('Problem statement' if kind=='opportunity' else kind.capitalize()) + ' created.')
@@ -769,6 +822,38 @@ def register_planning(app, db, hierarchy, protected, page):
                 return form_page(old['kind'], old, str(exc)), 400
         return form_page(old['kind'], old)
 
+    @bp.route('/planning/record/<rid>/close', methods=['GET', 'POST'])
+    @editor
+    def close_record(rid):
+        record = get_record(rid)
+        if record['kind'] not in ('risk', 'action'): abort(404)
+        if record['archived']: abort(409)
+        if is_closed(record):
+            if request.method == 'POST': abort(409)
+            return redirect(nav_url('planning.detail', rid=rid), 303)
+        label = 'Close risk' if record['kind'] == 'risk' else 'Complete action'
+        error, code = None, 200
+        if request.method == 'POST':
+            try:
+                note = text(request.form, 'comment', 'Completion / closure comment', True)
+                revision = number(request.form.get('revision'), 1, 2147483647)
+                value = {'status': 'Closed', **closure_values(record['kind'], {'status': 'Closed'}, record, note)}
+                when = value['closed_at']
+                changed = records.update_one(
+                    {'_id': rid, 'revision': revision, 'archived': False, 'status': {'$nin': list(CLOSED_STATUSES)}},
+                    {'$set': {**value, 'updated': when}, '$inc': {'revision': 1}, '$push': {
+                        'history': event('Risk closed' if record['kind'] == 'risk' else 'Action completed',
+                                         before={'status': record.get('status')}, after={'status': 'Closed'}, message=note),
+                        'comments': {'at': when, 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}}})
+                if not changed.matched_count:
+                    error, code = 'This record has changed. Reopen it before saving; your comment is shown below.', 409
+                else:
+                    flash('Risk closed.' if record['kind'] == 'risk' else 'Action completed.')
+                    return redirect(nav_url('planning.detail', rid=rid), 303)
+            except ValueError as exc:
+                error, code = str(exc), 400
+        return render('close', title=label, record=record, close_label=label, error=error), code
+
     @bp.get('/planning/record/<rid>')
     @protected
     def detail(rid):
@@ -802,10 +887,10 @@ def register_planning(app, db, hierarchy, protected, page):
                 form['plan_id'] = rid  # Parent is fixed by the authorised route, never a posted value.
                 value = payload('milestone', form)
                 new_id = uuid.uuid4().hex
-                records.insert_one({'_id': new_id, 'kind': 'milestone', **value,
+                records.insert_one(references.prepare({'_id': new_id, 'kind': 'milestone', **value,
                     'revision': 1, 'archived': False, 'created': stamp(), 'updated': stamp(),
                     'created_by': str(g.user['_id']), 'history': [event('Created', after=value)], 'comments': [],
-                    'assignment_events': assignments.events(value, None, g.user)})
+                    'assignment_events': assignments.events(value, None, g.user)}))
                 assignments.queue_record(new_id)
                 if request.args.get('fragment') == '1':
                     return {'saved': True, 'return_url': back_url}
@@ -938,7 +1023,8 @@ def register_planning(app, db, hierarchy, protected, page):
     def export(kind):
         if kind not in KINDS:
             abort(404)
-        fields = ['_id', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
+        fields = ['_id', 'reference', 'title', 'org', 'function', 'subfunction', 'status', 'rag', 'owner_id', 'plan_id', 'period_id', 'due_date', 'updated'] + [k for k, _ in TEXT_FIELDS[kind]]
+        if kind in ('risk', 'action'): fields += ['closed_at', 'closed_by', 'closure_comment']
         query = listing_query(kind,active_export=True)
         if kind=='action': fields += ['owner_name','owner_email','forum_id','forum_name']
         fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display']

@@ -52,7 +52,7 @@ def test_plan_risk_and_action_explanations_identify_the_driver():
     assert '4 × likelihood 5 = 20' in risk and 'Red starts at 18' in risk
     assert 'Red because' in action_explanation({'status':'Open','due_date':'2026-11-09'},DAY)
     assert 'not passed' in action_explanation({'status':'Open','due_date':'2026-11-10'},DAY)
-    assert 'Closed' in action_explanation({'status':'Closed','due_date':'2026-11-09'},DAY)
+    assert 'Complete' in action_explanation({'status':'Closed','due_date':'2026-11-09'},DAY)
 
 
 def test_grouped_work_empty_states_and_retired_confidence(env):

@@ -77,11 +77,11 @@ def test_overview_is_personal_and_prioritises_outstanding(env):
     create(c,db,'plan',title='Someone else plan')
     create(c,db,'action',title='Later task',owner_id=uid,due_date='2099-01-01',status='Open')
     create(c,db,'action',title='Urgent task',owner_id=uid,due_date='2001-01-01',status='Open')
-    create(c,db,'action',title='Finished task',owner_id=uid,due_date='2001-01-01',status='Closed')
+    create(c,db,'action',title='Finished task',comment='Task completed and checked',owner_id=uid,due_date='2001-01-01',status='Closed')
     create(c,db,'action',title='Someone else task',due_date='2001-01-01',status='Open')
     data=get(c,'/planning?org_id=does-not-exist&period_id=2025-P01').data
     assert b'My lead plan' in data and b'Someone else plan' not in data
     assert b'Finished task' not in data and b'Someone else task' not in data
     assert data.index(b'Urgent task') < data.index(b'Later task')
-    assert b'Overdue' in data and b'My risks' in data and b'Manage milestones' in data
+    assert b'Overdue' in data and b'My risks' in data and b'Milestones' in data
     assert b'scope-filters' not in data and b'Weighted score' not in data

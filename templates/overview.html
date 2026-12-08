@@ -1,0 +1,19 @@
+<div class="overview-intro"><p>Your plans and outstanding work, with overdue items first.</p><a class="button secondary" href="{{ url_for('planning.progress_report',view='mine') }}">My progress report</a></div>
+{% if not profile_complete %}<p class="notice">Complete <a href="/profile">your profile</a> so your organisation and function are recorded.</p>{% endif %}
+<div class="overview-metrics" aria-label="Your workload">
+{% for label,kind,items in groups %}<a href="#my-{{ kind }}"><strong>{{ items|length }}</strong><span>{{ 'Plans' if kind=='plan' else 'Open risks' if kind=='risk' else 'Open actions' }}</span></a>{% endfor %}
+<div class="{{ 'is-overdue' if overdue_actions or overdue_milestones else '' }}"><strong>{{ overdue_actions + overdue_milestones }}</strong><span>Overdue<small>{{ overdue_milestones }} milestones · {{ overdue_actions }} actions</small></span></div>
+</div>
+<div class="overview-work">
+{% for label,kind,items in groups %}<section class="overview-section" id="my-{{ kind }}" aria-labelledby="overview-{{ kind }}">
+<div class="overview-section-heading"><h2 id="overview-{{ kind }}">{{ label }} <span class="count">{{ items|length }}</span></h2><a href="{{ url_for('planning.listing',kind=kind) }}">View all {{ kinds[kind]|lower }} →</a></div>
+{% if kind=='plan' %}<p class="section-caption">You are accountable, responsible or performance lead.</p>{% elif kind=='risk' %}<p class="section-caption">Risks you own or share, highest residual score first.</p>{% else %}<p class="section-caption">Actions you own, earliest due first.</p>{% endif %}
+{% for r in items[:5] %}<article class="overview-row">
+<div class="overview-record"><span class="record-reference">{{ r.reference }}</span><a class="overview-title" href="{{ nav_url('planning.detail',rid=r._id) }}" title="{{ r.title }}">{{ r.title }}</a>
+<small>{% if kind=='plan' %}{{ r.outstanding }} outstanding milestones{% if r.overdue %} · <strong class="due-warning">{{ r.overdue }} overdue</strong>{% endif %}{% elif kind=='risk' %}Residual score {{ r.residual_score }} · {{ r.owner_name }}{% else %}Due {{ r.due_date }} · {{ r.forum_name }}{% if r.due_date < today_date %} · <strong class="due-warning">Overdue</strong>{% endif %}{% endif %}</small></div>
+<div class="overview-row-actions">{{ badge(r.rag,r.get('rag_explanation','')) }}
+{% if kind=='plan' %}<a data-quick-view href="{{ nav_url('planning.quick',rid=r._id,section='milestone') }}">Milestones</a>{% elif can_edit %}<a href="{{ nav_url('planning.close_record',rid=r._id) }}">{{ 'Close risk' if kind=='risk' else 'Complete action' }}</a>{% endif %}</div>
+</article>{% else %}<p class="overview-empty">{{ 'No plans linked to you.' if kind=='plan' else 'No open risks assigned to you.' if kind=='risk' else 'No outstanding actions assigned to you.' }}</p>{% endfor %}
+{% if items|length>5 %}<p class="section-caption overview-more">Showing 5 of {{ items|length }}. Open the full list to see the rest.</p>{% endif %}
+</section>{% endfor %}
+</div>

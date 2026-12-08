@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from milestone_schedule import schedule_report, baseline
-from scoring import MILESTONE_RAG, SCORES, OVERDUE, overdue_milestone, risk_rag, individual_plan
+from scoring import MILESTONE_RAG, SCORES, OVERDUE, overdue_milestone, risk_rag, individual_plan, is_closed
 
 ATTENTION_TYPES={'overdue':'Overdue work','baseline':'Original commitment missed','slippage':'Later forecast',
                  'repeated':'Repeated date changes','blocked':'Blocked work','review':'Review due',
@@ -23,10 +23,10 @@ def risk_explanation(record, rules):
     impact,likelihood=record['residual_impact'],record['residual_likelihood']
     return (f"Residual impact {impact} × likelihood {likelihood} = {impact*likelihood}. "
             f"Red starts at {rules['risk_red_min']}; Amber starts at {rules['risk_amber_min']}; lower scores are Green. "
-            + ('This risk is Closed; its residual score remains visible but it is excluded from the open-risk roll-up.' if record.get('status')=='Closed' else ''))
+            + ('This risk is Closed; its residual score remains visible but it is excluded from the open-risk roll-up.' if is_closed(record) else ''))
 
 def action_explanation(record, day):
-    if record['status']=='Closed': return 'Green because this action is Closed; its due date no longer makes it overdue.'
+    if is_closed(record): return 'Green because this action is Complete; its due date no longer makes it overdue.'
     due=record['due_date']
     if due<day.isoformat():
         return f"Red because this action is still {record['status']} and its due date, {display_date(due)}, has passed (checked on {display_date(day)})."
@@ -145,11 +145,11 @@ def plan_delivery(plan,linked,periods,day,rules):
         if a['calendar_missing']: flag('calendar',title+': completion period unavailable.',m)
         if not any(m.get(k) for k in ('owner_id','owner_email','external_owner')): flag('owner',title+': no milestone owner.',m)
     for r in children:
-        if r['kind']=='action' and r['status']!='Closed' and r.get('due_date','9999')<day.isoformat():
+        if r['kind']=='action' and not is_closed(r) and r.get('due_date','9999')<day.isoformat():
             flag('overdue',r['title']+': action overdue.',r)
-        if r['kind']=='risk' and r['status']!='Closed' and risk_rag(r['residual_impact'],r['residual_likelihood'],rules)=='Red':
+        if r['kind']=='risk' and not is_closed(r) and risk_rag(r['residual_impact'],r['residual_likelihood'],rules)=='Red':
             flag('risk',r['title']+': high residual risk.',r)
-        if r['kind'] in ('risk','action') and r['status']!='Closed' and not any(r.get(k) for k in ('owner_id','owner_email','external_owner')):
+        if r['kind'] in ('risk','action') and not is_closed(r) and not any(r.get(k) for k in ('owner_id','owner_email','external_owner')):
             flag('owner',r['title']+': no owner.',r)
     freshness=review_state(plan,periods,day)
     complete=bool(ms) and not unfinished

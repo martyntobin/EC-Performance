@@ -29,13 +29,13 @@ def test_filtered_list_parent_child_and_edit_keep_the_source(env):
     detail = link(html, 'Route plan')
     assert parse_qs(urlsplit(detail).query)['return_to'] == [source]
     html = get(client, detail).text
-    assert 'Plans' in breadcrumb(html) and 'Route plan' in breadcrumb(html)
+    assert 'Plans' in breadcrumb(html) and plan['reference'] in breadcrumb(html)
     assert link(html, 'Back to Plans') == source
     child = link(html, 'Delivery step')
     child_html = get(client, child).text
     crumbs = breadcrumb(child_html)
-    assert crumbs.index('Plans') < crumbs.index('Route plan') < crumbs.index('Delivery step')
-    assert address(link(child_html, 'Back to Route plan')) == address(detail)
+    assert crumbs.index('Plans') < crumbs.index(plan['reference']) < crumbs.index(milestone['reference'])
+    assert address(link(child_html, 'Back to '+plan['reference'])) == address(detail)
     edit = link(html, 'Edit plan')
     edit_html = get(client, edit).text
     assert address(link(edit_html, 'Cancel')) == address(detail)
@@ -78,4 +78,5 @@ def test_stale_source_and_breadcrumb_titles_are_safe(env):
     html = client.get('/planning/record/' + plan['_id'], query_string={'return_to': '/planning/record/missing'}, base_url=BASE).text
     assert link(html, 'Back to My plans') == '/planning/plan'
     assert '<script>alert(1)</script>' not in breadcrumb(html)
-    assert '&lt;script&gt;' in breadcrumb(html)
+    assert plan['reference'] in breadcrumb(html) and 'script' not in breadcrumb(html)
+    assert '&lt;script&gt;' in html

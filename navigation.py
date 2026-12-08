@@ -3,11 +3,12 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from flask import current_app, g, request, url_for
+from record_references import RecordReferences
 
 
 LABELS = {
     '/workspace': 'Overview', '/planning': 'Overview',
-    '/planning/route-overview': 'Route overview',
+    '/planning/route-overview': 'Route overview', '/planning/progress-report': 'Progress report',
     '/planning/subscription-reports': 'Reports', '/planning/reports': 'PBR reports',
     '/planning/import-review': 'Import review', '/settings': 'Settings',
 }
@@ -65,6 +66,8 @@ def nav_url(endpoint, **values):
     source = source_path()
     same_record = endpoint == 'planning.detail' and values.get('rid') == (request.view_args or {}).get('rid')
     carry = endpoint in ('planning.edit', 'planning.archive', 'planning.comment') or same_record
+    if endpoint == 'planning.close_record':
+        carry = values.get('rid') == (request.view_args or {}).get('rid')
     if not carry and request.method == 'GET':
         source = local_path(request.full_path.rstrip('?')) or source
     if source:
@@ -82,8 +85,9 @@ def describe(path):
         return 'My '+KINDS[kind].lower() if kind in ('plan','risk','action') and args.get('view') != 'all' else KINDS[kind]
     if parts.path.startswith('/planning/record/'):
         record = current_app.extensions['navigation_db'].planning_records.find_one(
-            {'_id': parts.path.rsplit('/', 1)[-1]}, {'title': 1})
-        return record.get('title', 'Record') if record else None
+            {'_id': parts.path.rsplit('/', 1)[-1]}, {'reference': 1, 'kind': 1})
+        record = RecordReferences(current_app.extensions['navigation_db']).ensure(record)
+        return record.get('reference', 'Record') if record else None
     if parts.path.startswith('/planning/reports/'):
         return 'Period report'
     return None
@@ -95,7 +99,13 @@ def navigation_context(view, values):
     title = values.get('title') or {'settings': 'Settings', 'account': 'My account',
                                    'review': 'Account approvals', 'profile': 'Your organisation'}.get(view, 'Overview')
     record = values.get('record')
-    contextual = values.get('screen') in ('detail', 'form', 'quick', 'quick_add_milestone')
+    contextual = values.get('screen') in ('detail', 'form', 'quick', 'quick_add_milestone', 'close')
+    if record and record.get('reference'):
+        if values.get('screen') == 'detail': title = record['reference']
+        elif values.get('screen') == 'quick': title = values.get('quick_label', 'Details') + ' · ' + record['reference']
+    elif values.get('screen') == 'quick_add_milestone':
+        subject = values.get('milestone') or values.get('plan') or {}
+        title = ('Edit milestone' if values.get('milestone') else 'Add milestone') + ' · ' + subject.get('reference', '')
     source = source_path() if contextual else None
     if not source and record:
         parent = record.get('plan_id')
@@ -113,8 +123,8 @@ def navigation_context(view, values):
         if label != 'Overview':
             trail.insert(0, {'url': cursor, 'label': label})
         cursor = local_path(dict(parse_qsl(parts.query)).get('return_to'))
-    if record and values.get('screen') == 'form':
-        trail.append({'url': nav_url('planning.detail', rid=record['_id']), 'label': record['title']})
+    if record and values.get('screen') in ('form', 'close'):
+        trail.append({'url': nav_url('planning.detail', rid=record['_id']), 'label': record.get('reference', 'Record')})
     if contextual and record and not trail and source and not describe(source):
         source = url_for('planning.listing', kind='plan' if record['kind'] == 'milestone' else record['kind'])
         trail.append({'url': source, 'label': describe(source)})

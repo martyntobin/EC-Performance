@@ -1,5 +1,6 @@
 <header class="plan-record-heading">
 <div class="plan-heading-main">
+<p class="record-reference">{{ record.reference }}</p>
 <h1 id="page-title">{{ record.title }}</h1>
 <div class="record-meta">{{ badge(record.rag,record.get('rag_explanation','')) }}<span>Plan</span><span>Revision {{ record.revision }}</span>{% if record.archived %}<strong>Archived</strong>{% endif %}</div>
 <p class="intro">{{ record.org }} / {{ record.function }} / {{ record.subfunction }}</p>

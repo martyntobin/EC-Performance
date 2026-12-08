@@ -29,10 +29,9 @@
   {% if record.flags %}
   <p class="plan-details-flags">Flags: {% for l in lookup_items if l._id in record.flags %}<span class="chip">{{ l.name }}</span>{% endfor %}</p>
   {% endif %}
-  {% if record.get('sketch_url') or record.get('legacy_reference') %}
+  {% if record.get('sketch_url') %}
   <div class="plan-details-footer">
     {% if record.get('sketch_url') %}<a href="{{ record.sketch_url }}" target="_blank" rel="noopener noreferrer">Open supporting document</a>{% endif %}
-    {% if record.get('legacy_reference') %}<span class="muted">Previous system reference: {{ record.legacy_reference }}</span>{% endif %}
   </div>
   {% endif %}
   </div>

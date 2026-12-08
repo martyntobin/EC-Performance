@@ -55,7 +55,7 @@ def test_actions_use_owner_only_and_filter_forum_owner_and_export(env):
     assert '<th scope="col">Owner</th>' in html and '<th scope="col">Forum</th>' in html
     assert 'Owner / responsible' not in html
     filters=re.search(r'<form class="scope-filters action-filters".*?</form>',html,re.S)[0]
-    assert set(re.findall(r'<select name="([^"]+)"',filters))=={'owner','forum_id'}
+    assert set(re.findall(r'<select name="([^"]+)"',filters))=={'owner','forum_id','status'}
     assert 'Pending Owner' in filters and 'Organisation' not in filters and 'My records' not in filters
     assert 'name="view" value="mine"' in filters
     uri='/planning/action?view=all&forum_id=forum-a&owner=user:'+str(pending)

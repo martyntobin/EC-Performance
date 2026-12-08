@@ -14,6 +14,7 @@ FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'fu
 FIELDS += ('subscribe_esip','subscribe_edison365','review_state','last_reviewed_date','review_due_date','review_due','needs_attention','overdue_milestones','missed_original_milestones','slipped_milestones','repeated_movement_milestones','max_periods_moved')
 FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display')
 FIELDS += ('legacy_reference','actual_completion_date','next_review_date','escalation_required')
+FIELDS += ('reference','reference_number','plan_reference','source_problem_reference','closed_at','closed_by')
 
 
 def reporting_data(db):
@@ -29,12 +30,15 @@ def reporting_data(db):
     units = {r['_id']: r for r in db.org_units.find()}
     records = list(db.planning_records.find({'archived':False}))
     plans = {r['_id']:r for r in records if r['kind']=='plan'}
+    references = {r['_id']:r.get('reference') for r in db.planning_records.find({}, {'reference':1})}
     for r in records:
         if r['kind']=='milestone' and overdue_milestone(r, pmap.get(r.get('period_id')), day, rules['grace_days']):
             r['status'] = OVERDUE  # Calculate without changing operational records.
     rows = []
     for r in records:
         kind = r['kind']
+        r['plan_reference'] = references.get(r.get('plan_id'))
+        r['source_problem_reference'] = references.get(r.get('source_problem_id'))
         r.update(geography(r,plans.get(r.get('plan_id')) if kind not in ('plan','opportunity') else None))
         source = r if kind=='plan' else plans.get(r.get('plan_id'), {})
         r['system_model_id'] = source.get('system_model_id','')
@@ -57,7 +61,8 @@ def reporting_data(db):
             if r['rag']=='Red': r['status']='Late'
         row = {k:r.get(k) for k in FIELDS}
         if kind=='opportunity': row['kind']='problem_statement'
-        if isinstance(row['updated'],datetime): row['updated']=row['updated'].isoformat()
+        for key, value in row.items():
+            if isinstance(value,datetime): row[key]=value.isoformat()
         rows.append(row)
     return {'schema_version':1,'generated_at_utc':now.isoformat(),'as_of_date':day.isoformat(),
         'current_period_id':current['_id'] if current else None,'records':rows,
