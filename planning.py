@@ -208,7 +208,7 @@ def register_planning(app, db, hierarchy, protected, page):
             ms = list(records.find({'kind': 'milestone', 'plan_id': r['_id'], 'archived': False}))
             r.update(plan_completion(ms,list(periods.find())))
             r['due_date'] = r['expected_completion_date']
-            r['expected_completion_display'] = date.fromisoformat(r['due_date']).strftime('%d %b %Y') if r['due_date'] else 'Not scheduled'
+            r['expected_completion_display'] = r['expected_completion_period'] or 'Not scheduled'
             linked=list(records.find({'plan_id':r['_id'],'archived':False}))
             r.update(plan_delivery(r,linked,list(periods.find()),today(),config))
         elif r['kind'] == 'milestone':

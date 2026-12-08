@@ -7,3 +7,7 @@
 {% set label=record.get('display_status',record.get('status','—')) %}
 {% if record.get('status_explanation') %}<button type="button" class="status-explanation explanation-trigger" data-explanation="{{ record.status_explanation }}" title="{{ record.status_explanation }}" aria-label="{{ label }}: show explanation">{{ label }} <span class="info-mark" aria-hidden="true">ⓘ</span></button>{% else %}{{ label }}{% endif %}
 {%- endmacro %}
+
+{% macro completion_period(record) -%}
+{{ record.get('expected_completion_period') or 'Not scheduled' }}{% if record.get('expected_completion_period') %} <span class="muted">(end of period)</span>{% endif %}
+{%- endmacro %}

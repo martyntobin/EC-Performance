@@ -19,8 +19,8 @@ def workbook(db, plans, system, start, end, decorate):
     summary.append(['Current snapshot of all currently subscribed plans, including archived plans.'])
     summary.append([subtitle])
     summary.append(['Plan ID','Plan','Description','Organisation','Function','Sub-function','System Performance Model',
-                    'Accountable','Responsible','Performance lead','RAG','Expected completion date',
-                    'Completion period','Milestones','Outstanding milestones','Risks','Open actions','Archived','Updated (UTC)','Review state','Last reviewed','Review due','Missed original milestones','Slipped milestones','Repeated movement milestones','Latest progress','Next step','Blocker / decision needed','Route area','Specific location','Headcodes'])
+                    'Accountable','Responsible','Performance lead','RAG','Expected completion year and period',
+                    'Period end date','Milestones','Outstanding milestones','Risks','Open actions','Archived','Updated (UTC)','Review state','Last reviewed','Review due','Missed original milestones','Slipped milestones','Repeated movement milestones','Latest progress','Next step','Blocker / decision needed','Route area','Specific location','Headcodes'])
     changes.append([SYSTEMS[system]+' — recorded changes'])
     changes.append(['All recorded changes in the selected dates for currently subscribed plans and their linked records.'])
     changes.append([subtitle])
@@ -35,7 +35,7 @@ def workbook(db, plans, system, start, end, decorate):
             return people.get(str(p.get(role+'_id')),p.get(role+'_email') or 'Unassigned')
         summary.append([p['_id'],p['title'],p.get('description',''),p.get('org',''),p.get('function',''),
             p.get('subfunction',''),p.get('system_model_name',''),owner('accountable'),owner('responsible'),
-            owner('lead'),p.get('rag'),p.get('expected_completion_date'),p.get('expected_completion_period'),
+            owner('lead'),p.get('rag'),p.get('expected_completion_period'),p.get('expected_completion_date'),
             len(milestones),sum(m.get('status')!='Complete' for m in milestones),
             sum(r['kind']=='risk' for r in linked),sum(r['kind']=='action' and r.get('status')!='Closed' for r in linked),
             'Yes' if p.get('archived') else 'No',p.get('updated').isoformat() if p.get('updated') else '',p.get('review_state'),p.get('last_reviewed_date'),p.get('review_due_date'),p.get('missed_original_milestones'),p.get('slipped_milestones'),p.get('repeated_movement_milestones'),p.get('progress_summary',''),p.get('next_step',''),p.get('blocker',''),p.get('route_area',''),p.get('specific_location',''),p.get('headcodes_display','')])
