@@ -527,12 +527,25 @@ def create_app(config=None, database=None):
             else {"status": status}
         )
         number = max(1, min(request.args.get("page", 1, type=int), 10000))
-        records = list(
-            users.find(query, {"password_hash": 0, "link_hash": 0})
-            .sort([("created", 1), ("_id", 1)])
-            .skip((number - 1) * 25)
-            .limit(26)
-        )
+        if status == "pending":
+            records = list(users.aggregate([
+                {"$match": query},
+                {"$project": {"password_hash": 0, "link_hash": 0}},
+                {"$addFields": {"_review_requested_at": {
+                    "$ifNull": ["$access_requested_at", "$created"],
+                }}},
+                {"$sort": {"_review_requested_at": -1, "_id": -1}},
+                {"$skip": (number - 1) * 25},
+                {"$limit": 26},
+                {"$project": {"_review_requested_at": 0}},
+            ]))
+        else:
+            records = list(
+                users.find(query, {"password_hash": 0, "link_hash": 0})
+                .sort([("created", 1), ("_id", 1)])
+                .skip((number - 1) * 25)
+                .limit(26)
+            )
         for record in records:
             record.update(hierarchy.profile(record) or {})
         counts = {s: users.count_documents({"status": s}) for s in STATES}

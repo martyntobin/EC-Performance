@@ -218,6 +218,7 @@
                             <a class="back top" href="/workspace">My workspace</a>
                             <h1 id="page-title">Account approvals</h1>
                             <p class="intro">Check the requester’s identity and business need before approving access. Send activation and recovery links only to the registered email address.</p>
+                            {% if status=='pending' %}<p class="muted">Newest access requests first.</p>{% endif %}
                             <div class="filters">{% for key,label in [('pending','Pending'),('invited','Awaiting activation'),('active','Active'),('recovery','Recovery requests'),('declined','Declined'),('revoked','Revoked')] %}<a href="{{ url_for('review',status=key) }}"
                                                                                                                                                                                                                                        {% if key==status %}aria-current="page"{% endif %}>{{ label }} <b>{{ counts[key] }}</b></a>{% endfor %}</div>
                             <div class="directory">{% for u in records %}<article><div><h2>{{ u.name }}</h2><p>{{ u.email }} · {{ u.org }}{% if u.function %} / {{ u.function }} / {{ u.subfunction }}{% endif %}</p><small>{% if u.legacy_imported and not u.access_requested_at %}Imported · awaiting access request{% else %}Requested {{ (u.access_requested_at or u.created).strftime('%d %b %Y') }}{% endif %}{% if u.role=="admin" %} · Administrator{% endif %}</small></div><div class="actions">
