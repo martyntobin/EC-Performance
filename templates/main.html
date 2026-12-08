@@ -70,7 +70,7 @@
                   {% endif %}
                 {% else %}<a href="{{ url_for('login') }}">Account access</a>{{ icon("right") }}<strong aria-current="page">{{ pagetitles[view] }}</strong>{% endif %}
                 </nav>
-                {% set wide = view in ['review','account','workspace','settings','planning'] %}
+                {% set wide = view in ['review','account','workspace','settings','planning','security_history'] %}
                 <div class="layout {{ 'wide' if wide else '' }}">
                     <section class="panel {{ 'workspace-panel' if wide else '' }}"
                              aria-labelledby="page-title">
