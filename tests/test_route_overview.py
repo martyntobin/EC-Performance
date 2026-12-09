@@ -10,7 +10,7 @@ from reporting import reporting_data
 
 def record_ids(response):
     assert response.status_code==200,response.data.decode()
-    return set(re.findall(rb'data-route-record="([^"]+)"',response.data))
+    return {rid for rid,attrs in re.findall(rb'<tr data-route-record="([^"]+)"([^>]*)>',response.data) if b'hidden' not in attrs}
 
 
 def test_geography_and_headcodes_are_not_guessed():
@@ -61,7 +61,9 @@ def test_geography_form_validation_conversion_and_audit(env):
     response=post(c,url,{'title':'Source plan',**MEMBERSHIP,'source_revision':1})
     assert response.status_code==303
     plan=db.planning_records.find_one({'_id':response.location.rsplit('/',1)[-1]})
-    assert geography(plan)=={'route_area':'Scotland','specific_location':'Haymarket','headcodes_display':'1S02'}
+    geo=geography(plan)
+    assert {key:geo[key] for key in ('route_area','specific_location','headcodes_display')}=={'route_area':'Scotland','specific_location':'Haymarket','headcodes_display':'1S02'}
+    assert geo['map_latitude'] is None
     edit='/planning/record/'+plan['_id']+'/edit'
     form={'revision':1,'title':plan['title'],**MEMBERSHIP,'ldg_area':'Scotland','location_detail':'Edinburgh Waverley','headcodes':'1S04, 1S06'}
     assert post(c,edit,{**form,'headcodes':'invalid'}).status_code==400

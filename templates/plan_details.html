@@ -2,7 +2,7 @@
   <summary class="plan-section-toggle"><h2 id="plan-details-heading">Details</h2></summary>
   <div class="plan-details-body">
   <dl class="plan-detail-facts">
-    <div><dt>Route area</dt><dd>{{ record.route_area }}</dd></div>
+    <div><dt>Performance Region</dt><dd>{{ record.performance_region }}</dd></div>
     <div><dt>Specific location</dt><dd>{{ record.specific_location or 'Not recorded' }}</dd></div>
     <div><dt>Headcodes</dt><dd>{{ record.headcodes_display or 'Not specified' }}</dd></div>
     <div><dt>System Performance Model</dt><dd>{{ record.system_model_name }}</dd></div>
@@ -14,8 +14,8 @@
   <details class="plan-details-assessment">
     <summary class="plan-section-toggle">Original problem assessment</summary>
     <dl class="plan-detail-facts">
-      {% for key,label in [('wsm_area','Whole System Performance Model Category'),('ldg_area','LDG Area'),('raised_by','Raised by'),('date_raised','Date raised')] + impact_fields|list + [('effort_score','Effort Score')] %}
-      <div><dt>{{ label }}</dt><dd>{{ record.problem_context.get(key,'Not recorded') }}</dd></div>
+      {% for key,label in [('wsm_area','Whole System Performance Model Category'),('ldg_area','Performance Region'),('raised_by','Raised by'),('date_raised','Date raised')] + impact_fields|list + [('effort_score','Effort Score')] %}
+      <div><dt>{{ label }}</dt><dd>{{ region_labels.get(record.problem_context.get(key),record.problem_context.get(key,'Not recorded')) if key=='ldg_area' else record.problem_context.get(key,'Not recorded') }}</dd></div>
       {% endfor %}
     </dl>
   </details>

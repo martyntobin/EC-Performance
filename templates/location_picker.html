@@ -1,0 +1,27 @@
+{% set mode=values.get('location_mode') or ('manual' if values.get('location_detail') else '') %}
+<div class="location-picker" data-location-picker data-search-url="{{ url_for('planning.rail_location_search') }}">
+<label class="field"><span>Specific location</span><select name="location_mode" data-location-mode>
+<option value="" {% if not mode %}selected{% endif %}>Use linked / source location, or leave unassigned</option>
+<option value="catalogue" {% if mode=='catalogue' %}selected{% endif %}>Select a rail location</option>
+<option value="manual" {% if mode=='manual' %}selected{% endif %}>Manual location / map pin</option>
+</select></label>
+<div data-catalogue-fields {% if mode!='catalogue' %}hidden{% endif %}>
+<label class="field"><span>Search rail locations</span><input type="search" data-location-search maxlength="100" autocomplete="off" placeholder="Name, TIPLOC or CRS code" aria-controls="rail-location-results"></label>
+<label class="field"><span>Rail location</span><select id="rail-location-results" name="location_id" data-location-results><option value="">Search and select a location</option>{% if values.get('location_id') %}<option value="{{ values.location_id }}" selected>{{ values.location_detail }} · {{ values.location_id }}</option>{% endif %}</select></label>
+<p class="muted" data-location-search-status role="status">GB rail reference directory · December 2025. Includes stations, junctions, depots and other timing locations. Use a manual pin for missing or changed locations.</p>
+</div>
+<div data-manual-fields {% if mode!='manual' %}hidden{% endif %}>
+{{ input('location_detail','Location name / description',value=values.get('location_detail',''),maxlen=300) }}
+<details class="coordinate-fields"><summary>Coordinates (optional alternative to a map pin)</summary>
+<div class="two-cols"><label class="field"><span>Latitude</span><input type="number" name="location_latitude" step="any" min="49" max="61.5" value="{{ values.get('location_latitude') if values.get('location_latitude') is not none else '' }}"></label>
+<label class="field"><span>Longitude</span><input type="number" name="location_longitude" step="any" min="-9" max="3" value="{{ values.get('location_longitude') if values.get('location_longitude') is not none else '' }}"></label></div>
+</details>
+</div>
+<details data-location-map-panel {% if not mode %}hidden{% endif %}><summary>Choose or view a pin on the rail map</summary>
+<p class="muted">For a manual location, click the map to place a pin. You can also pan with the arrow keys and use the map centre. Choose a rail location first to jump nearby.</p>
+<div class="rail-map location-map" data-location-map role="region" aria-label="Choose a railway location"></div>
+<button type="button" class="secondary" data-use-map-centre>Use centre of map</button>
+<button type="button" class="secondary" data-clear-map-pin>Remove pin</button>
+<p role="status" class="muted" data-pin-status>{{ 'Map position recorded.' if values.get('location_latitude') is not none else 'No map pin recorded. A named location without a pin stays in the list, but is not plotted.' }}</p>
+</details>
+</div>

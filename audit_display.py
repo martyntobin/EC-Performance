@@ -3,7 +3,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from bson import ObjectId
 
-LABELS = {
+LABELS = {'location_mode':'Location method','location_id':'Rail location code','location_latitude':'Latitude','location_longitude':'Longitude','location_source':'Location source',
     'progress_summary':'Progress','next_step':'Next step','blocker':'Blocker / decision needed','delivery_confidence':'Delivery confidence','last_review_period_id':'Review period',
     'subscribe_esip':'e-SIP subscription','subscribe_edison365':'edison.365 subscription',
     'org':'Organisation','org_id':'Organisation','function':'Function','function_id':'Function',
@@ -12,7 +12,7 @@ LABELS = {
     'accountable_email':'Accountable','responsible_email':'Responsible','lead_email':'Performance lead','owner_email':'Owner',
     'period_id':'Completion period','system_model_id':'System Performance Model','plan_id':'Linked plan',
     'source_problem_id':'Source problem statement','forum_id':'Forum','wsm_area':'Whole System Performance Model Category',
-    'ldg_area':'Route area','location_detail':'Specific location','headcodes':'Headcodes','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
+    'ldg_area':'Performance Region','location_detail':'Specific location','headcodes':'Headcodes','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
     'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date','original_period_id':'Original completion period',
 }
 EMPTY = (None, '', [], {})

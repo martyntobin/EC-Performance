@@ -5,7 +5,7 @@
 {% endfor %}
 </div>
 <label class="field"><span>Portfolio</span><select name="view"><option value="all" {% if report_scope=='all' %}selected{% endif %}>All users</option><option value="mine" {% if report_scope=='mine' %}selected{% endif %}>My portfolio</option></select></label>
-<label class="field"><span>Route area</span><select name="area"><option value="">All areas</option>{% for area in report_areas %}<option {% if report_area==area %}selected{% endif %}>{{ area }}</option>{% endfor %}</select></label>
+<label class="field"><span>Performance Region</span><select name="area"><option value="">All areas</option>{% for area in report_areas %}<option value="{{ area }}" {% if report_area==area %}selected{% endif %}>{{ region_labels.get(area,area) }}</option>{% endfor %}</select></label>
 <label class="field"><span>Progress period</span><select name="period_id">{% for period in periods|reverse %}<option value="{{ period._id }}" {% if selected_period==period._id %}selected{% endif %}>{{ period.name }}</option>{% endfor %}</select></label>
 <button class="secondary">Update report</button><button class="primary" type="button" data-print-report>Print / save PDF</button>
 <a href="{{ url_for('planning.progress_report',org_id='',function_id='',subfunction_id='',period_id=selected_period) }}">Clear filters</a>
