@@ -1,6 +1,5 @@
 <fieldset class="location-fields"><legend>Location and services</legend>
 <label class="field"><span>Performance Region</span><select name="ldg_area"><option value="">Use linked / source region, or leave unassigned</option>{% for area in ldg_areas %}<option value="{{ area }}" {% if values.get('ldg_area')==area %}selected{% endif %}>{{ region_labels.get(area,area) }}</option>{% endfor %}</select></label>
 {% include 'location_picker.html' %}
-{% set codes=values.get('headcodes',[]) %}{{ input('headcodes','Headcode(s)',value=codes if codes is string else codes|join(', '),maxlen=200) }}
-<p class="muted">Separate headcodes with commas, for example 1Y16, 1S02. Blank fields inherit from the linked plan or source problem statement. Headcodes identify services; they do not place records on the map.</p>
+{% include 'headcode_fields.html' %}
 </fieldset>

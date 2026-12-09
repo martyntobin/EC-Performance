@@ -13,7 +13,7 @@ from scoring import DEFAULT_RULES, MILESTONE_RAG, OVERDUE, action_rag, individua
 
 FIELDS = ('_id', 'kind', 'title', 'plan_id', 'org_id', 'org', 'function_id', 'function', 'subfunction_id', 'subfunction', 'status', 'rag', 'period_id', 'due_date', 'from_date', 'to_date', 'system_model_id', 'system_model_name', 'forum_id', 'forum_name', 'inherent_score', 'residual_score', 'updated', 'revision', 'source_problem_id', 'wsm_area', 'ldg_area', 'source_organisation', 'raised_by', 'date_raised', 'right_time_impact', 't3_impact', 'cancellations_impact', 'customer_impact', 'reputation_impact', 'effort_score')
 FIELDS += ('subscribe_esip','subscribe_edison365','review_state','last_reviewed_date','review_due_date','review_due','needs_attention','overdue_milestones','missed_original_milestones','slipped_milestones','repeated_movement_milestones','max_periods_moved')
-FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display','performance_region','map_latitude','map_longitude','map_location_id','map_location_source')
+FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display','performance_region','map_latitude','map_longitude','map_location_id','map_location_source','headcode_operator_id','headcode_operator_name')
 FIELDS += ('legacy_reference','actual_completion_date','next_review_date','escalation_required')
 FIELDS += ('reference','reference_number','plan_reference','source_problem_reference','closed_at','closed_by')
 
@@ -43,6 +43,7 @@ def reporting_data(db):
         r['source_problem_reference'] = references.get(r.get('source_problem_id'))
         r.update(geography(r,plans.get(r.get('plan_id')) if kind not in ('plan','opportunity') else None))
         r['performance_region']=region_names.get(r['route_area'],r['route_area'])
+        r['headcode_operator_name']=units.get(r.get('headcode_operator_id'),{}).get('name','Operator not specified')
         source = r if kind=='plan' else plans.get(r.get('plan_id'), {})
         r['system_model_id'] = source.get('system_model_id','')
         r['system_model_name'] = lookups.get(r['system_model_id'],{}).get('name','Unclassified')

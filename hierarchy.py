@@ -68,8 +68,9 @@ class Hierarchy:
     def ready(self):
         return any(u['kind'] == 'subfunction' for u in self.choices())
 
-    def path(self, org_id, function_id, subfunction_id, active=True):
-        chosen = [self.units.find_one({'_id': value}) for value in (org_id, function_id, subfunction_id)]
+    def path(self, org_id, function_id, subfunction_id, active=True, units=None):
+        chosen = [(units.get(value) if units is not None else self.units.find_one({'_id': value}))
+                  for value in (org_id, function_id, subfunction_id)]
         if any(u is None or u['kind'] != kind or (active and not u['active']) for u, kind in zip(chosen, KINDS)):
             raise HierarchyError('Select an organisation, function and sub-function from the available lists.')
         org, function, subfunction = chosen
@@ -78,9 +79,9 @@ class Hierarchy:
         return {'org_id': org['_id'], 'function_id': function['_id'], 'subfunction_id': subfunction['_id'],
                 'org': org['name'], 'function': function['name'], 'subfunction': subfunction['name']}
 
-    def profile(self, user):
+    def profile(self, user, units=None):
         try:
-            return self.path(user.get('org_id', ''), user.get('function_id', ''), user.get('subfunction_id', ''), active=False)
+            return self.path(user.get('org_id', ''), user.get('function_id', ''), user.get('subfunction_id', ''), active=False, units=units)
         except HierarchyError:
             return None
 

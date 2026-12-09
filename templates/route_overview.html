@@ -3,7 +3,7 @@
 {% for key,label,options in [('area','Performance Region',route_areas),('status','Status',route_statuses),('model','System Performance Model',route_models),('rag','RAG',['Green','Amber','Red','Complete','Not scored','Not applicable'])] %}
 <label class="field"><span>{{ label }}</span><select name="{{ key }}"><option value="">All {{ 'categories' if key=='model' else 'ratings' if key=='rag' else 'regions' if key=='area' else 'statuses' }}</option>{% for option in options %}<option value="{{ option }}" {% if route_filters[key]==option %}selected{% endif %}>{{ region_labels.get(option,option) if key=='area' else option }}</option>{% endfor %}</select></label>{% endfor %}
 <label class="field"><span>Title, reference, location or headcode</span><input name="q" value="{{ route_filters.q }}" maxlength="200" placeholder="e.g. Edinburgh or 1S02"></label>
-{% if route_filters.headcode %}<input type="hidden" name="headcode" value="{{ route_filters.headcode }}"><span>Headcode: <strong>{{ route_filters.headcode }}</strong></span>{% endif %}
+{% if route_filters.headcode_operator %}<input type="hidden" name="headcode_operator" value="{{ route_filters.headcode_operator }}">{% endif %}{% if route_filters.headcode %}<input type="hidden" name="headcode" value="{{ route_filters.headcode }}"><span>Headcode: <strong>{{ route_filters.headcode }}</strong></span>{% endif %}
 <fieldset class="map-type-controls"><legend>Show record types</legend><input type="hidden" name="types_set" value="1">
 {% for kind,label in route_types.items() %}<label class="check"><input type="checkbox" name="types" value="{{ kind }}" data-map-type {% if kind in selected_types %}checked{% endif %}><span class="map-type-dot type-{{ kind }}" aria-hidden="true"></span>{{ label }} <strong data-type-count="{{ kind }}">{{ selected_items|selectattr('kind','equalto',kind)|list|length }}</strong></label>{% endfor %}
 </fieldset>
@@ -12,22 +12,22 @@
 <section class="route-map-section" aria-labelledby="rail-map-heading">
 <div class="route-map-heading"><h2 id="rail-map-heading">Rail map</h2><button class="secondary" type="button" data-fit-map>Fit visible records</button></div>
 <p class="muted" data-map-summary role="status">{{ selected_items|length }} records match the filters. Only records with known coordinates are plotted.</p>
-<div class="rail-map route-record-map" data-route-map role="region" aria-label="Plans, risks, actions and problem statements on the railway"></div>
+<div class="rail-map route-record-map" data-route-map data-records-url="{{ url_for('planning.route_records') }}" role="region" aria-label="Plans, risks, actions and problem statements on the railway"></div>
 <div hidden data-map-records="{{ map_records|tojson|forceescape }}"></div>
-<p class="muted">Select a numbered pin to see every record at that location. Records without a pin remain in the list below. Locations and railway lines are reference data; region boundaries are descriptive, not automatically assigned from pins. <a href="{{ url_for('static',filename='rail/SOURCES.md') }}">Map data sources</a>.</p>
+<p class="muted">Select a numbered pin to see every record at that location. Use the button below to review records without map pins. Locations and railway lines are reference data; region boundaries are descriptive, not automatically assigned from pins. <a href="{{ url_for('static',filename='rail/SOURCES.md') }}">Map data sources</a>.</p>
 </section>
-<section id="route-records" aria-labelledby="route-records-heading">
-<h2 id="route-records-heading">{{ region_labels.get(route_filters.area,route_filters.area) or 'All regions' }} · <span data-record-count>{{ selected_items|length }}</span> records</h2>
-<div class="table-wrap"><table class="records-table route-records-table"><thead><tr><th>Record</th><th>Performance Region and location</th><th>Headcodes</th><th>Status</th><th>RAG</th><th>Responsible / owner / raised by</th></tr></thead><tbody>
-{% for r in items %}<tr data-route-record="{{ r._id }}" data-record-kind="{{ r.kind }}" {% if r.kind not in selected_types %}hidden{% endif %}><td><span class="record-reference">{{ r.get('reference','') }}</span> <a href="{{ nav_url('planning.detail',rid=r._id) }}">{{ r.title }}</a><small>{{ route_types[r.kind] }} · {{ r.system_model_name }}</small>{% if r.get('plan_id') %}<small><a href="{{ nav_url('planning.detail',rid=r.plan_id) }}">Linked plan</a></small>{% endif %}</td><td>{{ r.performance_region }}<small>{{ r.specific_location or 'Specific location not recorded' }}</small><small>{{ 'Mapped' if r.map_latitude is not none else 'No map pin' }}</small></td><td>{{ r.headcodes_display or 'Not specified' }}</td><td>{{ r.route_status }}</td><td>{{ badge(r.rag,r.get('rag_explanation','')) if r.kind!='opportunity' else 'Not applicable' }}</td><td>{{ r.route_owner }}</td></tr>{% endfor %}
-<tr data-route-empty {% if selected_items %}hidden{% endif %}><td colspan="6" class="empty-cell">No records match these filters.</td></tr>
-</tbody></table></div></section>
-<section class="headcode-register" aria-labelledby="headcode-register-heading">
-<h2 id="headcode-register-heading">Headcode register</h2>
-<p>All {{ headcode_rows|length }} manually recorded headcodes · {{ headcode_issue_count }} with open issues without an active linked plan · {{ headcode_repeat_count }} with multiple independent records.</p>
-<p class="muted">This register covers all non-archived records, independently of the map filters. Linked work inherits its plan’s headcodes unless it specifies its own. Multiple records may concern different issues; they are prompts for review, not proof of repeated failure. Headcodes never entered in the portal cannot be assessed.</p>
+<button type="button" class="secondary" data-show-unmapped>View records without map pins</button>
+<section data-unmapped-panel hidden aria-label="Records without map pins"><h2>Records without map pins</h2><div data-unmapped-records></div></section>
+<details class="headcode-register"><summary>Headcodes by operator · {{ headcode_rows|length }} recorded services</summary>
+<p class="muted">Only operators with recorded headcodes appear. Open a headcode to fetch its linked records. Operator is selected separately from the record’s organisation. Unassigned headcodes remain available below.</p>
 <div class="headcode-controls"><label class="field"><span>Find a headcode</span><input type="search" data-headcode-search maxlength="4" placeholder="e.g. 1Y16"></label><label class="check"><input type="checkbox" data-headcode-issues>Only open issues without an active plan</label></div>
-<div class="table-wrap"><table class="headcode-table"><thead><tr><th>Headcode</th><th>Plans</th><th>Risks</th><th>Actions</th><th>Problem statements</th><th>Review / linked records</th></tr></thead><tbody>
-{% for row in headcode_rows %}<tr data-headcode="{{ row.headcode }}" data-unplanned="{{ row.unplanned_issues }}"><td><a href="{{ url_for('planning.route_overview',headcode=row.headcode) }}#rail-map-heading">{{ row.headcode }}</a></td>{% for kind in route_types %}<td>{{ row.counts[kind] }}</td>{% endfor %}<td>{% if row.unplanned_issues %}<strong class="due-warning">{{ row.unplanned_issues }} open issues without an active plan</strong>{% elif not row.open %}<span>No open work recorded</span>{% else %}{{ row.open }} open records{% endif %}{% if row.independent_records>1 %}<small>{{ row.independent_records }} independent records / plans to review</small>{% endif %}<details><summary>View {{ row.records|length }} linked records</summary><ul>{% for r in row.records %}<li><a href="{{ nav_url('planning.detail',rid=r._id) }}">{{ r.reference }} · {{ r.title }}</a> <small>{{ route_types[r.kind] }} · {{ r.route_status }}</small></li>{% endfor %}</ul></details></td></tr>{% endfor %}
-<tr data-headcode-empty {% if headcode_rows %}hidden{% endif %}><td colspan="6">No manually recorded headcodes match this view.</td></tr>
-</tbody></table></div></section>
+<div class="operator-board">
+{% for column in operator_columns %}<section class="operator-column" data-operator-column="{{ column.id }}"><h3>{{ column.name }}</h3>
+{% for row in column.headcodes %}<details class="headcode-card" data-headcode="{{ row.headcode }}" data-unplanned="{{ row.unplanned_issues }}" data-headcode-links data-record-ids="{{ row.records|map(attribute='_id')|list|tojson|forceescape }}">
+<summary><strong>{{ row.headcode }}</strong><span>{{ row.records|length }} linked {{ 'record' if row.records|length==1 else 'records' }}</span></summary>
+<p class="headcode-counts">{% for kind,label in route_types.items() if row.counts[kind] %}<span>{{ row.counts[kind] }} {{ label|lower }}</span>{% endfor %}</p>
+{% if row.unplanned_issues %}<p class="due-warning">{{ row.unplanned_issues }} open {{ 'issue' if row.unplanned_issues==1 else 'issues' }} without an active plan</p>{% elif not row.open %}<p class="muted">No open work recorded</p>{% endif %}
+<a href="{{ url_for('planning.route_overview',headcode=row.headcode,headcode_operator=column.id or '_unassigned') }}#rail-map-heading">Show on map</a>
+<div data-linked-records></div></details>{% endfor %}</section>{% endfor %}
+</div><p data-headcode-empty {% if headcode_rows %}hidden{% endif %}>No manually recorded headcodes match this view.</p>
+</details>

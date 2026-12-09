@@ -34,38 +34,74 @@
     const records=JSON.parse(document.querySelector('[data-map-records]').dataset.mapRecords);
     const checks=[...document.querySelectorAll('[data-map-type]')];
     const map=createMap(mapElement), markers=L.featureGroup().addTo(map);
+    let unmapped=[];
+    function showRecords(container, ids) {
+      container.replaceChildren();
+      const list=node('ul',undefined,'map-record-list'), state=node('p','Loading records…','muted');
+      state.setAttribute('role','status');
+      const more=node('button','Load more','secondary');more.type='button';more.hidden=true;
+      container.append(list,state,more);let offset=0;
+      async function load() {
+        more.disabled=true;state.textContent='Loading records…';
+        const requested=ids.slice(offset,offset+25);
+        const params=new URLSearchParams({return_to:location.pathname+location.search});
+        requested.forEach(id=>params.append('id',id));
+        try {
+          const response=await fetch(mapElement.dataset.recordsUrl+'?'+params,{credentials:'same-origin'});
+          if(!response.ok || response.redirected)throw Error();
+          const data=await response.json();
+          data.records.forEach(r=>{
+            const item=node('li'),link=node('a',r.reference+' · '+r.title);link.href=r.url;
+            item.append(link,node('small',labels[r.kind]+' · '+r.status+(r.rag?' · '+r.rag:'')));
+            if(r.explanation)item.lastChild.title=r.explanation;
+            item.append(node('small','Owner / raised by: '+r.owner));
+            if(r.location)item.append(node('small',r.location));
+            if(r.headcodes)item.append(node('small','Headcodes: '+r.headcodes));
+            list.append(item);
+          });
+          offset+=requested.length;
+          state.textContent=list.children.length+' '+(list.children.length===1?'record':'records')+' loaded'+(data.records.length<requested.length?' · some records are no longer available.':'.');
+          more.textContent='Load more';more.hidden=offset>=ids.length;
+        } catch(error) {state.textContent='Records could not be loaded. Please retry or sign in again.';more.textContent='Retry';more.hidden=false;}
+        more.disabled=false;
+      }
+      more.addEventListener('click',load);
+      if(ids.length)load();else state.textContent='No matching records.';
+    }
     function redraw() {
       markers.clearLayers();
       const selected=new Set(checks.filter(c=>c.checked).map(c=>c.value));
       const visible=records.filter(r=>selected.has(r.kind));
-      const groups=new Map(); let plotted=0;
+      const groups=new Map();let plotted=0;unmapped=[];
       visible.forEach(r=>{
-        if(!coordinates(r.lat,r.lon)) return;
+        if(!coordinates(r.lat,r.lon)){unmapped.push(r.id);return;}
         plotted++;
         const key=r.lat.toFixed(6)+','+r.lon.toFixed(6);
-        if(!groups.has(key)) groups.set(key,[]);
+        if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(r);
       });
       groups.forEach(rows=>{
         const first=rows[0],kind=rows.every(r=>r.kind===first.kind)?first.kind:'mixed';
-        const popup=node('div',undefined,'record-map-popup');
-        popup.append(node('strong',first.location||'Recorded location'));
-        const list=node('ul');
-        rows.forEach(r=>{
-          const item=node('li'), link=node('a',r.reference+' · '+r.title);link.href=r.url;
-          item.append(link,node('small',labels[r.kind]+' · '+r.status+(r.rag?' · '+r.rag:'')));
-          if(r.headcodes) item.append(node('small','Headcodes: '+r.headcodes));
-          list.append(item);
-        });
-        popup.append(list);
-        L.marker([first.lat,first.lon],{icon:icon(kind,rows.length),title:rows.length+' records at '+(first.location||'recorded location'),keyboard:true}).bindPopup(popup,{maxWidth:380}).addTo(markers);
+        L.marker([first.lat,first.lon],{icon:icon(kind,rows.length),title:rows.length+' records at '+(first.location||'recorded location'),keyboard:true})
+          .bindPopup(()=>{
+            const popup=node('div',undefined,'record-map-popup');
+            popup.append(node('strong',first.location||'Recorded location'));
+            const content=node('div');popup.append(content);showRecords(content,rows.map(r=>r.id));return popup;
+          },{maxWidth:380}).addTo(markers);
       });
-      document.querySelector('[data-map-summary]').textContent=`${visible.length} records · ${plotted} mapped at ${groups.size} locations · ${visible.length-plotted} without a map pin (listed below).`;
-      document.querySelector('[data-record-count]').textContent=visible.length;
-      document.querySelector('[data-route-empty]').hidden=visible.length>0;
-      document.querySelectorAll('[data-record-kind]').forEach(row=>{row.hidden=!selected.has(row.dataset.recordKind);});
+      document.querySelector('[data-map-summary]').textContent=`${visible.length} records · ${plotted} mapped at ${groups.size} locations · ${unmapped.length} without a map pin.`;
+      const button=document.querySelector('[data-show-unmapped]');
+      button.textContent=`View records without map pins (${unmapped.length})`;button.hidden=!unmapped.length;
+      document.querySelector('[data-unmapped-panel]').hidden=true;
       checks.forEach(check=>{document.querySelector(`[data-type-count="${check.value}"]`).textContent=visible.filter(r=>r.kind===check.value).length;});
     }
+    document.querySelector('[data-show-unmapped]').addEventListener('click',()=>{
+      document.querySelector('[data-unmapped-panel]').hidden=false;
+      showRecords(document.querySelector('[data-unmapped-records]'),unmapped);
+    });
+    document.querySelectorAll('[data-headcode-links]').forEach(panel=>panel.addEventListener('toggle',()=>{
+      if(panel.open)showRecords(panel.querySelector('[data-linked-records]'),JSON.parse(panel.dataset.recordIds));
+    }));
     function fit() { if(markers.getLayers().length)map.fitBounds(markers.getBounds(),{padding:[36,36],maxZoom:13}); }
     checks.forEach(check=>check.addEventListener('change',redraw));
     document.querySelector('[data-fit-map]').addEventListener('click',fit);
@@ -77,6 +113,7 @@
         row.hidden=!row.dataset.headcode.includes(search.value.trim().toUpperCase()) || (issues.checked && Number(row.dataset.unplanned)===0);
         if(!row.hidden)count++;
       });
+      document.querySelectorAll('[data-operator-column]').forEach(column=>{column.hidden=![...column.querySelectorAll('[data-headcode]')].some(row=>!row.hidden);});
       document.querySelector('[data-headcode-empty]').hidden=count>0;
     }
     search.addEventListener('input',filterHeadcodes);issues.addEventListener('change',filterHeadcodes);
@@ -84,6 +121,8 @@
   pickers.forEach(picker=>{
     const mode=picker.querySelector('[data-location-mode]'),search=picker.querySelector('[data-location-search]'),results=picker.querySelector('[data-location-results]');
     const status=picker.querySelector('[data-location-search-status]'),panel=picker.querySelector('[data-location-map-panel]');
+    const locationId=picker.querySelector('[data-location-id]'),manualToggle=picker.querySelector('[data-location-manual-toggle]');
+    const choices=new Map([...results.options].map(o=>[o.value,{id:o.dataset.id,name:o.dataset.name,lat:Number(o.dataset.lat),lon:Number(o.dataset.lon)}]));
     const lat=picker.querySelector('[name=location_latitude]'),lon=picker.querySelector('[name=location_longitude]'),name=picker.querySelector('[name=location_detail]');
     const pinStatus=picker.querySelector('[data-pin-status]');
     let map,marker,timer,controller;
@@ -101,9 +140,11 @@
       lat.value=point.lat.toFixed(6);lon.value=point.lng.toFixed(6);paintPin();
     }
     function refresh() {
-      picker.querySelector('[data-catalogue-fields]').hidden=mode.value!=='catalogue';
+      picker.querySelector('[data-catalogue-fields]').hidden=mode.value==='manual';
+      manualToggle.textContent=mode.value==='manual'?'Use rail-location search':'Add a manual location / map pin';
+      manualToggle.setAttribute('aria-expanded',String(mode.value==='manual'));
       picker.querySelector('[data-manual-fields]').hidden=mode.value!=='manual';
-      panel.hidden=!mode.value;
+      panel.hidden=mode.value!=='manual' && !locationId.value;
       picker.querySelector('[data-use-map-centre]').disabled=mode.value!=='manual';
       picker.querySelector('[data-clear-map-pin]').disabled=mode.value!=='manual';
       if(map) {map.invalidateSize();paintPin();}
@@ -113,37 +154,49 @@
       if(!map) {map=createMap(picker.querySelector('[data-location-map]'));map.on('click',event=>setPin(event.latlng));}
       map.invalidateSize();paintPin(true);
     });
-    mode.addEventListener('change',refresh);
+    function applySelection(chosen) {
+      locationId.value=chosen.id;mode.value='catalogue';name.value=chosen.name;
+      lat.value=chosen.lat;lon.value=chosen.lon;refresh();paintPin(true);
+      status.textContent='Selected: '+chosen.name+' · '+chosen.id+'.';
+    }
+    manualToggle.addEventListener('click',()=>{
+      clearTimeout(timer);controller?.abort();
+      if(mode.value==='manual') {
+        const chosen=choices.get(search.value);
+        if(chosen)applySelection(chosen);
+        else {mode.value='';search.value='';locationId.value='';name.value='';lat.value='';lon.value='';}
+      } else {mode.value='manual';panel.open=true;}
+      refresh();
+      (mode.value==='manual'?name:search).focus();
+    });
     picker.querySelector('[data-use-map-centre]').addEventListener('click',()=>{if(map)setPin(map.getCenter());});
     picker.querySelector('[data-clear-map-pin]').addEventListener('click',()=>{if(mode.value==='manual'){lat.value='';lon.value='';paintPin();}});
     [lat,lon].forEach(field=>field.addEventListener('change',()=>paintPin(true)));
     search.addEventListener('input',()=>{
       clearTimeout(timer);controller?.abort();
+      const chosen=choices.get(search.value);
+      if(chosen){applySelection(chosen);return;}
       const query=search.value.trim();
-      if(query.length<2){status.textContent='Enter at least two characters to search.';return;}
+      locationId.value='';name.value='';lat.value='';lon.value='';mode.value=query?'catalogue':'';
+      refresh();paintPin();
+      if(query.length<2){results.replaceChildren();status.textContent=query?'Type at least two characters to search.':'Leave blank to use a linked location or remain unassigned.';return;}
       timer=setTimeout(async()=>{
         controller=new AbortController();status.textContent='Searching rail locations…';
         try {
           const response=await fetch(picker.dataset.searchUrl+'?q='+encodeURIComponent(query),{signal:controller.signal,credentials:'same-origin'});
           if(!response.ok)throw Error();
-          const data=await response.json(),chosen=results.selectedOptions[0]?.cloneNode(true);
-          const options=[new Option('Select a rail location','')];
-          if(chosen?.value)options.push(chosen);
-          data.locations.forEach(r=>{
-            if(r.id===chosen?.value)return;
-            const option=new Option(r.name+' · '+r.id+(r.crs?' / '+r.crs:''),r.id);
-            option.dataset.lat=r.lat;option.dataset.lon=r.lon;option.dataset.name=r.name;options.push(option);
+          const data=await response.json();
+          choices.clear();
+          const options=data.locations.map(r=>{
+            const label=r.name+' · '+r.id+(r.crs?' / '+r.crs:'');choices.set(label,r);
+            const option=new Option(label,label);option.dataset.id=r.id;return option;
           });
           results.replaceChildren(...options);
-          if(chosen?.value)results.value=chosen.value;
-          status.textContent=data.locations.length+' results'+(data.locations.length===40?' · refine your search to see others.':'.')+' Directory: December 2025.';
-        } catch(error) {if(error.name!=='AbortError')status.textContent='Location search is unavailable. Try again or use a manual location.';}
+          status.textContent=data.locations.length?'Select a location from the matching list'+(data.locations.length===40?' · refine your search for more specific matches.':'.'):'No matching rail locations. Try another name or add a manual location.';
+        } catch(error) {if(error.name!=='AbortError')status.textContent='Location search is unavailable. Try again or add a manual location.';}
       },250);
     });
-    results.addEventListener('change',()=>{
-      const option=results.selectedOptions[0];
-      if(option?.dataset.name){name.value=option.dataset.name;lat.value=option.dataset.lat;lon.value=option.dataset.lon;paintPin(true);}
-    });
+    search.addEventListener('change',()=>{const chosen=choices.get(search.value);if(chosen)applySelection(chosen);});
     refresh();paintPin();
   });
 })();

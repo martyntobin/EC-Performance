@@ -23,7 +23,8 @@ def geography(record, parent=None):
     inherited=geography(parent) if parent else {
         'route_area':source.get('ldg_area') or UNKNOWN_AREA,
         'specific_location':source.get('location_detail') or '',
-        'headcodes_display':', '.join(source.get('headcodes') or [])}
+        'headcodes_display':', '.join(source.get('headcodes') or []),
+        'headcode_operator_id':source.get('headcode_operator_id','')}
     area=record.get('ldg_area') or inherited['route_area']
     location=record.get('location_detail') or (inherited['specific_location'] if area==inherited['route_area'] else '')
     # A named but unpinned location must never inherit an unrelated pin.
@@ -37,6 +38,7 @@ def geography(record, parent=None):
     return {'route_area':area if area in LDG_AREAS else UNKNOWN_AREA,
             'specific_location':location,
             'headcodes_display':', '.join(record.get('headcodes') or []) or inherited['headcodes_display'],
+            'headcode_operator_id':record.get('headcode_operator_id') or (inherited.get('headcode_operator_id','') if not record.get('headcodes') else ''),
             'map_latitude':lat if mapped else None, 'map_longitude':lon if mapped else None,
             'map_location_id':position.get('map_location_id',position.get('location_id','')),
             'map_location_source':position.get('map_location_source',position.get('location_source',''))}
@@ -49,7 +51,7 @@ def headcode_register(items):
     for r in items:
         for code in dict.fromkeys(r.get('headcodes_display','').split(', ')):
             if not re.fullmatch(r'[0-9][A-Z][0-9]{2}',code): continue
-            row=result.setdefault(code,{'headcode':code,'records':[],'open':0,'unplanned_issues':0,'roots':set(),
+            row=result.setdefault((r.get('headcode_operator_id',''),code),{'operator_id':r.get('headcode_operator_id',''),'operator_name':r.get('headcode_operator_name','Operator not specified'),'headcode':code,'records':[],'open':0,'unplanned_issues':0,'roots':set(),
                                         'counts':{k:0 for k in ('plan','risk','action','opportunity')}})
             row['records'].append(r)
             row['counts'][r['kind']]+=1

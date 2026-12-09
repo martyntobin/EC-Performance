@@ -1,4 +1,6 @@
 import re
+import json
+from html import unescape
 from urllib.parse import urlencode
 import pytest
 from route_overview import geography, parse_headcodes, UNKNOWN_AREA
@@ -10,7 +12,9 @@ from reporting import reporting_data
 
 def record_ids(response):
     assert response.status_code==200,response.data.decode()
-    return {rid for rid,attrs in re.findall(rb'<tr data-route-record="([^"]+)"([^>]*)>',response.data) if b'hidden' not in attrs}
+    selected={kind.decode() for kind in re.findall(rb'value="([a-z]+)" data-map-type checked',response.data)}
+    data=json.loads(unescape(re.search(r'data-map-records="([^"]+)"',response.text)[1]))
+    return {r['id'].encode() for r in data if r['kind'] in selected}
 
 
 def test_geography_and_headcodes_are_not_guessed():

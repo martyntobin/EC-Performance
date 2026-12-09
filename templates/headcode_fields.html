@@ -1,0 +1,5 @@
+<div class="headcode-fields">
+<label class="field"><span>Train operator for these headcodes</span><select name="headcode_operator_id"><option value="">Select operator / inherit with linked headcodes</option>{% for operator in headcode_operators if operator.active or operator._id==values.get('headcode_operator_id') %}<option value="{{ operator._id }}" {% if values.get('headcode_operator_id')==operator._id %}selected{% endif %}>{{ operator.name }}{{ ' (inactive)' if not operator.active else '' }}</option>{% endfor %}</select></label>
+{% set codes=values.get('headcodes',[]) %}{{ input('headcodes','Headcode(s)',value=codes if codes is string else codes|join(', '),maxlen=200) }}
+<p class="muted">Use the affected train operator, which may differ from the plan’s organisation. Separate headcodes with commas, for example 1Y16, 1S02. Leave both fields blank to inherit from the linked plan or source problem statement.</p>
+</div>

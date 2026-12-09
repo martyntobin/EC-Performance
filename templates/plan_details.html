@@ -4,7 +4,7 @@
   <dl class="plan-detail-facts">
     <div><dt>Performance Region</dt><dd>{{ record.performance_region }}</dd></div>
     <div><dt>Specific location</dt><dd>{{ record.specific_location or 'Not recorded' }}</dd></div>
-    <div><dt>Headcodes</dt><dd>{{ record.headcodes_display or 'Not specified' }}</dd></div>
+    <div><dt>Headcodes</dt><dd>{{ record.headcodes_display or 'Not specified' }}{% if record.headcodes_display %} · {{ record.headcode_operator_name }}{% endif %}</dd></div>
     <div><dt>System Performance Model</dt><dd>{{ record.system_model_name }}</dd></div>
   </dl>
   {% if source_problem %}

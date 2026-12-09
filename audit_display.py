@@ -12,7 +12,7 @@ LABELS = {'location_mode':'Location method','location_id':'Rail location code','
     'accountable_email':'Accountable','responsible_email':'Responsible','lead_email':'Performance lead','owner_email':'Owner',
     'period_id':'Completion period','system_model_id':'System Performance Model','plan_id':'Linked plan',
     'source_problem_id':'Source problem statement','forum_id':'Forum','wsm_area':'Whole System Performance Model Category',
-    'ldg_area':'Performance Region','location_detail':'Specific location','headcodes':'Headcodes','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
+    'ldg_area':'Performance Region','location_detail':'Specific location','headcodes':'Headcodes','headcode_operator_id':'Headcode operator','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
     'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date','original_period_id':'Original completion period',
 }
 EMPTY = (None, '', [], {})
@@ -37,7 +37,7 @@ def _format_record_history(record, db):
         if value in EMPTY: return 'Not set'
         if key == 'status' and record.get('kind') == 'action' and value in ('Closed', 'Completed'):
             return 'Complete'
-        if key in ('org_id','function_id','subfunction_id'):
+        if key in ('org_id','function_id','subfunction_id','headcode_operator_id'):
             name = key[:-3]
             return snapshot.get(name) or lookup('org_units',value,'Previous selection unavailable')
         if key in ('owner_id','accountable_id','responsible_id','lead_id'):

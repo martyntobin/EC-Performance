@@ -1,16 +1,15 @@
 {% set mode=values.get('location_mode') or ('manual' if values.get('location_detail') else '') %}
+{% set selected_label=(values.get('location_detail','') ~ ' · ' ~ values.get('location_id','')) if values.get('location_id') else '' %}
 <div class="location-picker" data-location-picker data-search-url="{{ url_for('planning.rail_location_search') }}">
-<label class="field"><span>Specific location</span><select name="location_mode" data-location-mode>
-<option value="" {% if not mode %}selected{% endif %}>Use linked / source location, or leave unassigned</option>
-<option value="catalogue" {% if mode=='catalogue' %}selected{% endif %}>Select a rail location</option>
-<option value="manual" {% if mode=='manual' %}selected{% endif %}>Manual location / map pin</option>
-</select></label>
-<div data-catalogue-fields {% if mode!='catalogue' %}hidden{% endif %}>
-<label class="field"><span>Search rail locations</span><input type="search" data-location-search maxlength="100" autocomplete="off" placeholder="Name, TIPLOC or CRS code" aria-controls="rail-location-results"></label>
-<label class="field"><span>Rail location</span><select id="rail-location-results" name="location_id" data-location-results><option value="">Search and select a location</option>{% if values.get('location_id') %}<option value="{{ values.location_id }}" selected>{{ values.location_detail }} · {{ values.location_id }}</option>{% endif %}</select></label>
-<p class="muted" data-location-search-status role="status">GB rail reference directory · December 2025. Includes stations, junctions, depots and other timing locations. Use a manual pin for missing or changed locations.</p>
+<input type="hidden" name="location_mode" value="{{ mode }}" data-location-mode>
+<input type="hidden" name="location_id" value="{{ values.get('location_id','') }}" data-location-id>
+<div data-catalogue-fields {% if mode=='manual' %}hidden{% endif %}>
+<label class="field"><span>Search rail locations</span><input type="search" name="location_search" data-location-search list="rail-location-results" maxlength="320" autocomplete="off" placeholder="Type a location name, TIPLOC or CRS code" value="{{ values.get('location_search',selected_label) }}" aria-describedby="rail-location-help"></label>
+<datalist id="rail-location-results" data-location-results>{% if values.get('location_id') %}<option value="{{ selected_label }}" data-id="{{ values.location_id }}" data-name="{{ values.location_detail }}" data-lat="{{ values.get('location_latitude','') }}" data-lon="{{ values.get('location_longitude','') }}"></option>{% endif %}</datalist>
+<p class="muted" id="rail-location-help" data-location-search-status role="status">Search the GB rail directory and select a matching location. Leave blank to use a linked location or remain unassigned.</p>
 </div>
-<div data-manual-fields {% if mode!='manual' %}hidden{% endif %}>
+<button type="button" class="location-manual-toggle" data-location-manual-toggle aria-controls="manual-location-fields" aria-expanded="{{ 'true' if mode=='manual' else 'false' }}">{{ 'Use rail-location search' if mode=='manual' else 'Add a manual location / map pin' }}</button>
+<div id="manual-location-fields" data-manual-fields {% if mode!='manual' %}hidden{% endif %}>
 {{ input('location_detail','Location name / description',value=values.get('location_detail',''),maxlen=300) }}
 <details class="coordinate-fields"><summary>Coordinates (optional alternative to a map pin)</summary>
 <div class="two-cols"><label class="field"><span>Latitude</span><input type="number" name="location_latitude" step="any" min="49" max="61.5" value="{{ values.get('location_latitude') if values.get('location_latitude') is not none else '' }}"></label>
@@ -18,7 +17,7 @@
 </details>
 </div>
 <details data-location-map-panel {% if not mode %}hidden{% endif %}><summary>Choose or view a pin on the rail map</summary>
-<p class="muted">For a manual location, click the map to place a pin. You can also pan with the arrow keys and use the map centre. Choose a rail location first to jump nearby.</p>
+<p class="muted">For a manual location, click the map to place a pin. You can also pan with the arrow keys and use the map centre. Rail directory: December 2025; use a manual pin for missing or changed locations.</p>
 <div class="rail-map location-map" data-location-map role="region" aria-label="Choose a railway location"></div>
 <button type="button" class="secondary" data-use-map-centre>Use centre of map</button>
 <button type="button" class="secondary" data-clear-map-pin>Remove pin</button>
