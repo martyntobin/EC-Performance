@@ -11,7 +11,8 @@
 {% for r in items[:5] %}<article class="overview-row">
 <div class="overview-record"><span class="record-reference">{{ r.reference }}</span><a class="overview-title" href="{{ nav_url('planning.detail',rid=r._id) }}" title="{{ r.title }}">{{ r.title }}</a>
 <small>{% if kind=='plan' %}{{ r.outstanding }} outstanding milestones{% if r.overdue %} · <strong class="due-warning">{{ r.overdue }} overdue</strong>{% endif %}{% elif kind=='risk' %}Residual score {{ r.residual_score }} · {{ r.owner_name }}{% else %}Due {{ r.due_date }} · {{ r.forum_name }}{% if r.due_date < today_date %} · <strong class="due-warning">Overdue</strong>{% endif %}{% endif %}</small></div>
-<div class="overview-row-actions">{{ badge(r.rag,r.get('rag_explanation','')) }}
+<div class="overview-row-actions {{ 'overview-risk-actions' if kind=='risk' else '' }}">{{ badge(r.rag,r.get('rag_explanation','')) }}
+{% if kind=='risk' and can_edit %}<a class="button secondary overview-update-risk" href="{{ url_for('planning.edit',rid=r._id,return_to=request.path) }}">Update risk</a>{% endif %}
 {% if kind=='plan' %}<a data-quick-view href="{{ nav_url('planning.quick',rid=r._id,section='milestone') }}">Milestones</a>{% elif can_edit %}<a href="{{ nav_url('planning.close_record',rid=r._id) }}">{{ 'Close risk' if kind=='risk' else 'Complete action' }}</a>{% endif %}</div>
 </article>{% else %}<p class="overview-empty">{{ 'No plans linked to you.' if kind=='plan' else 'No open risks assigned to you.' if kind=='risk' else 'No outstanding actions assigned to you.' }}</p>{% endfor %}
 {% if items|length>5 %}<p class="section-caption overview-more">Showing 5 of {{ items|length }}. Open the full list to see the rest.</p>{% endif %}

@@ -97,3 +97,62 @@ def test_latest_same_day_change_and_recompleted_milestone_date():
     assert completed_on(r)==date(2026,12,5)
     assert result['completed_period']==1
     assert [e['note'] for e in result['changes']]==['Completed again','Reopened']
+
+
+def test_business_scope_includes_whole_plans_and_independent_work():
+    plan={'_id':'p','kind':'plan','title':'Business plan',**MEMBERSHIP}
+    other={**plan,'_id':'other','subfunction_id':'other-sub'}
+    milestone={'_id':'m','kind':'milestone','title':'Shared delivery','plan_id':'p','status':'Not Started',
+               'period_id':'old','original_period_id':'old','org_id':'different-business'}
+    risk={'_id':'r','kind':'risk','title':'Linked risk','plan_id':'p','status':'Open',
+          'residual_impact':2,'residual_likelihood':2,'org_id':'different-business'}
+    action={'_id':'a','kind':'action','title':'Linked action','plan_id':'p','status':'Open','due_date':'2020-01-01'}
+    standalone={**action,**MEMBERSHIP,'_id':'solo','plan_id':''}
+    excluded={**standalone,'_id':'outside','org_id':'elsewhere'}
+    problem={'_id':'ps','kind':'opportunity','title':'Business problem','status':'Open',**MEMBERSHIP}
+    records=[plan,other,milestone,risk,action,standalone,excluded,problem]
+    before=deepcopy(records)
+    result=build_progress(records,CAL,[],DEFAULT_RULES,DAY,CAL[1],business=MEMBERSHIP)
+    assert [p['_id'] for p in result['plans']]==['p']
+    assert [m['_id'] for m in result['milestones']]==['m']
+    assert result['plans'][0]['overdue_milestones']==1
+    assert [r['_id'] for r in result['risks']]==['r']
+    assert {a['_id'] for a in result['actions']}=={'a','solo'}
+    assert result['overdue_actions']==2 and result['problem_counts']=={'Open':1}
+    assert sum(b['total'] for b in result['buckets'])==1
+    assert len(build_progress(records,CAL,[],DEFAULT_RULES,DAY,CAL[1],business={'org_id':MEMBERSHIP['org_id']})['plans'])==2
+    assert records==before
+
+
+def test_report_defaults_to_profile_business_area_and_can_clear_or_change(env):
+    app,db=env;client=owner(app)
+    db.users.update_one({'email':ADMIN},{'$set':MEMBERSHIP})
+    db.org_units.insert_many([
+        {'_id':'second-sub','kind':'subfunction','parent':'test-fn','name':'Second team','name_key':'second team','active':True,'revision':1},
+        {'_id':'other-fn','kind':'function','parent':'org-lner','name':'Fleet','name_key':'fleet','active':True,'revision':1},
+        {'_id':'other-sub','kind':'subfunction','parent':'other-fn','name':'Azuma','name_key':'azuma','active':True,'revision':1}])
+    create(client,db,'plan',title='Default business plan')
+    create(client,db,'plan',title='Same area second team',subfunction_id='second-sub')
+    create(client,db,'plan',title='Different business plan',org_id='org-lner',function_id='other-fn',subfunction_id='other-sub')
+    uri='/planning/progress-report?period_id=2027-P09'
+    html=get(client,uri).text
+    assert 'Default business plan' in html and 'Same area second team' in html
+    assert 'Different business plan' not in html
+    assert '<h2>Network Rail / Operations</h2>' in html
+    assert 'value="test-fn" data-parent="org-network-rail" selected' in html
+    assert 'value="test-sub" data-parent="test-fn" selected' not in html
+    assert 'value="org-avanti-west-coast"' not in html
+    clear=re.search(r'href="([^"]+)">Clear filters',html)[1].replace('&amp;','&')
+    assert 'Different business plan' in get(client,clear).text
+    assert '<h2>All businesses</h2>' in get(client,clear).text
+    selected=get(client,uri+'&org_id=org-lner&function_id=other-fn&subfunction_id=other-sub').text
+    assert 'Different business plan' in selected and 'Default business plan' not in selected
+    assert '<h2>LNER / Fleet / Azuma</h2>' in selected
+    sub=get(client,uri+'&org_id=org-network-rail&function_id=test-fn&subfunction_id=test-sub').text
+    assert 'Default business plan' in sub and 'Same area second team' not in sub
+    for args in ('org_id=missing','org_id=org-lner&function_id=test-fn','function_id=test-fn',
+                 'org_id=org-network-rail&function_id=test-fn&subfunction_id=other-sub'):
+        assert get(client,uri+'&'+args).status_code==400
+    # Viewing another business never changes the saved account defaults.
+    user=db.users.find_one({'email':ADMIN})
+    assert all(user[key]==value for key,value in MEMBERSHIP.items())

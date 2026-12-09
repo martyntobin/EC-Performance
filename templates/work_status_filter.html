@@ -1,5 +1,5 @@
 <label class="field"><span>Status</span><select name="status">
-  {% for value,label in [('open','Open'),('closed','Complete' if kind=='action' else 'Closed'),('all','All statuses')] %}
+  {% for value,label in [('open','Open')] + ([('late','Late')] if kind=='action' else []) + [('closed','Complete' if kind=='action' else 'Closed'),('all','All statuses')] %}
   <option value="{{ value }}" {% if (request.args.get('status') or 'open')==value %}selected{% endif %}>{{ label }}</option>
   {% endfor %}
 </select></label>

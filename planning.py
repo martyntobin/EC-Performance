@@ -2,7 +2,7 @@
 import csv
 from navigation import nav_url
 from record_references import RecordReferences
-from progress_report import build_progress
+from progress_report import BUSINESS_KEYS, build_progress, report_business
 import io
 import json
 import re
@@ -302,9 +302,35 @@ def register_planning(app, db, hierarchy, protected, page):
         if scope not in ('mine', 'all'): abort(400)
         # One read for records and their audit fields; avoid a database round trip per plan/child.
         data = list(records.find({'archived':False}, {'legacy_source':0, 'comments':0, 'assignment_events':0, '_initial_milestones':0}))
+        units = hierarchy.all()
+        unit_map = {u['_id']:u for u in units}
+        explicit_business = any(key in request.args for key in BUSINESS_KEYS)
+        business = {key:request.args.get(key, '') if explicit_business else g.user.get(key, '') or ''
+                    for key in BUSINESS_KEYS}
+        if not explicit_business:
+            business['subfunction_id'] = ''
+        parent = ''
+        for key, kind in zip(BUSINESS_KEYS, ('organisation','function','subfunction')):
+            selected_unit = unit_map.get(business[key])
+            if business[key] and (not selected_unit or selected_unit['kind'] != kind or selected_unit['parent'] != parent):
+                if explicit_business: abort(400)
+                business[key] = ''  # A removed profile area must not silently select another business.
+            parent = business[key]
+        plan_map = {r['_id']:r for r in data if r['kind']=='plan'}
+        used_units = {value for r in data for value in report_business(r, plan_map).values() if value}
+        used_units.update(value for value in business.values() if value)
+        for uid in list(used_units):
+            unit = unit_map.get(uid)
+            while unit and unit.get('parent'):
+                used_units.add(unit['parent'])
+                unit = unit_map.get(unit['parent'])
         report = build_progress(data, calendar, list(db.users.find({}, {'name':1,'email':1})), rules(), today(), selected,
-                                mine=g.user if scope=='mine' else None, area=area)
+                                mine=g.user if scope=='mine' else None, area=area, business=business)
+        report['scope'] = ' / '.join(unit_map[value]['name'] for value in business.values() if value) or 'All businesses'
+        if scope == 'mine': report['scope'] += ' · My portfolio'
+        if area: report['scope'] += ' · ' + area
         return render('progress_report', title='Progress report', progress=report, selected_period=selected['_id'],
+                      report_business=business, report_units=[u for u in units if u['_id'] in used_units],
                       report_scope=scope, report_area=area, report_areas=(*LDG_AREAS, UNKNOWN_AREA))
 
     def my_plan_query():
@@ -478,6 +504,8 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind in ('risk', 'action'):
             status_filter = request.args.get('status') or 'open'
             if status_filter == 'open': query['status'] = {'$nin': list(CLOSED_STATUSES)}
+            elif status_filter == 'late' and kind == 'action':
+                query.update(status={'$nin': list(CLOSED_STATUSES)}, due_date={'$lt': today().isoformat()})
             elif status_filter == 'closed': query['status'] = {'$in': list(CLOSED_STATUSES)}
             elif status_filter != 'all': abort(400)
         term=request.args.get('q','').strip()[:120]

@@ -8,6 +8,14 @@ from route_overview import geography
 from scoring import is_closed, risk_rag
 from audit_display import public_actor
 
+BUSINESS_KEYS = ('org_id', 'function_id', 'subfunction_id')
+
+
+def report_business(record, plans):
+    """Linked work belongs to its plan's business; standalone work uses its own."""
+    source = plans.get(record.get('plan_id'), record) if record['kind'] in ('milestone','risk','action') else record
+    return {key:source.get(key, '') for key in BUSINESS_KEYS}
+
 
 def event_day(value):
     if isinstance(value, datetime):
@@ -32,7 +40,7 @@ def completed_on(record):
     return max(dates) if dates else None
 
 
-def build_progress(records, periods, users, rules, day, period, mine=None, area=''):
+def build_progress(records, periods, users, rules, day, period, mine=None, area='', business=None):
     records=[dict(r) for r in records if not r.get('archived')]
     plan_map={r['_id']:r for r in records if r['kind']=='plan'}
     names={str(u['_id']):u.get('name') or u.get('email','Unassigned') for u in users}
@@ -44,6 +52,8 @@ def build_progress(records, periods, users, rules, day, period, mine=None, area=
     owned_plans={r['_id'] for r in plan_map.values() if mine and assigned(r,('accountable','responsible','lead'))}
     scoped=[]
     for record in records:
+        membership = report_business(record, plan_map)
+        if any(value and membership.get(key) != value for key, value in (business or {}).items()): continue
         record.update(geography(record,plan_map.get(record.get('plan_id')) if record['kind'] not in ('plan','opportunity') else None))
         if area and record['route_area']!=area: continue
         if mine:
