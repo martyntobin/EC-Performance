@@ -96,7 +96,7 @@ def test_headcode_operators_are_explicit_inherited_audited_and_separate(env):
     assert post(c,url,{'title':plan['title'],**MEMBERSHIP,'revision':1,'headcodes':'1Y16','headcode_operator_id':'missing'}).status_code==400
     assert post(c,url,{'title':plan['title'],**MEMBERSHIP,'revision':1,'headcodes':'1Y16','headcode_operator_id':'org-crosscountry'}).status_code==303
     history=format_history(db.planning_records.find_one({'_id':plan['_id']}),db)
-    assert any(change['label']=='Headcode operator' and change['after']=='CrossCountry' for e in history for change in e['changes'])
+    assert any(change['label']=='Headcodes and operators' and change['after']=='1Y16 · CrossCountry' for e in history for change in e['changes'])
     source=create(c,db,'opportunity',**{**DATA,'headcodes':'1S02','headcode_operator_id':'org-lner'})
     converted=post(c,'/planning/problem/'+source['_id']+'/create-plan',{'title':'Converted',**MEMBERSHIP,'source_revision':1})
     saved=db.planning_records.find_one({'_id':converted.location.rsplit('/',1)[-1]})

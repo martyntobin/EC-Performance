@@ -1,0 +1,1 @@
+{% for service in record.headcode_services %}<span class="headcode-pair" title="{{ service.operator_full_name }}">{{ service.headcode }} · <abbr title="{{ service.operator_full_name }}">{{ service.operator_code or service.operator_name }}</abbr></span>{{ ', ' if not loop.last else '' }}{% else %}Not specified{% endfor %}

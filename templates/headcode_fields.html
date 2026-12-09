@@ -1,5 +1,23 @@
-<div class="headcode-fields">
-<label class="field"><span>Train operator for these headcodes</span><select name="headcode_operator_id"><option value="">Select operator / inherit with linked headcodes</option>{% for operator in headcode_operators if operator.active or operator._id==values.get('headcode_operator_id') %}<option value="{{ operator._id }}" {% if values.get('headcode_operator_id')==operator._id %}selected{% endif %}>{{ operator.name }}{{ ' (inactive)' if not operator.active else '' }}</option>{% endfor %}</select></label>
-{% set codes=values.get('headcodes',[]) %}{{ input('headcodes','Headcode(s)',value=codes if codes is string else codes|join(', '),maxlen=200) }}
-<p class="muted">Use the affected train operator, which may differ from the plan’s organisation. Separate headcodes with commas, for example 1Y16, 1S02. Leave both fields blank to inherit from the linked plan or source problem statement.</p>
+{% macro service_row(row) %}
+<div class="headcode-row" data-service-row>
+  <label class="field"><span>Headcode</span><input name="service_headcode" value="{{ row.get('headcode','') }}" placeholder="1S11" maxlength="4" pattern="[0-9][A-Za-z][0-9]{2}" autocomplete="off" spellcheck="false" autocapitalize="characters" data-headcode-input></label>
+  <label class="field"><span>Operator</span><span class="headcode-operator-control">
+    <select name="service_operator_id" data-service-operator>
+      <option value="" data-toc-code="">Select operator</option>
+      {% for operator in headcode_operators if operator.active or operator._id==row.get('operator_id') %}
+      <option value="{{ operator._id }}" data-toc-code="{{ operator.toc_code }}" {% if row.get('operator_id')==operator._id %}selected{% endif %}>{{ operator.full_name }}{{ ' (inactive)' if not operator.active else '' }}</option>
+      {% endfor %}
+      {% if row.get('operator_id') and row.operator_id not in headcode_operators|map(attribute='_id')|list %}<option value="{{ row.operator_id }}" selected>Operator unavailable — choose again</option>{% endif %}
+    </select><span class="headcode-operator-code" data-operator-code aria-hidden="true"></span>
+  </span></label>
+  <button type="button" class="secondary headcode-remove" data-remove-service aria-label="Remove headcode" hidden>×</button>
+</div>
+{% endmacro %}
+<div class="headcode-fields" data-headcode-editor>
+  <input type="hidden" name="headcode_rows_present" value="1">
+  <div data-service-rows>{% for row in headcode_form_rows(values) %}{{ service_row(row) }}{% endfor %}</div>
+  <template data-service-template>{{ service_row({}) }}</template>
+  <button type="button" class="secondary add-headcode" data-add-service hidden>+ Add headcode</button>
+  <p class="muted">Add one headcode and its train operator per row. Selected operators show their TOC code. Leave all rows blank to inherit the linked plan or problem statement’s headcodes.</p>
+  <span class="sr-only" data-service-announcement role="status" aria-live="polite"></span>
 </div>

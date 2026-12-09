@@ -12,7 +12,7 @@ LABELS = {'location_mode':'Location method','location_id':'Rail location code','
     'accountable_email':'Accountable','responsible_email':'Responsible','lead_email':'Performance lead','owner_email':'Owner',
     'period_id':'Completion period','system_model_id':'System Performance Model','plan_id':'Linked plan',
     'source_problem_id':'Source problem statement','forum_id':'Forum','wsm_area':'Whole System Performance Model Category',
-    'ldg_area':'Performance Region','location_detail':'Specific location','headcodes':'Headcodes','headcode_operator_id':'Headcode operator','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
+    'ldg_area':'Performance Region','location_detail':'Specific location','headcodes':'Headcodes','headcode_operator_id':'Headcode operator','headcode_services':'Headcodes and operators','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
     'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date','original_period_id':'Original completion period',
 }
 EMPTY = (None, '', [], {})
@@ -48,6 +48,9 @@ def _format_record_history(record, db):
         if key=='flags': return ', '.join(lookup('planning_lookups',v,'Previous flag unavailable') for v in value)
         if isinstance(value,bool): return 'Yes' if value else 'No'
         if key=='headcodes': return ', '.join(value)
+        if key=='headcode_services':
+            return '; '.join(row['headcode']+' · '+(lookup('org_units',row['operator_id'],'Previous operator unavailable')
+                if row.get('operator_id') else 'Operator not specified') for row in value)
         if isinstance(value,(dict,list)): return 'Recorded'
         if key.endswith('_date') or key=='date_raised':
             try: return datetime.fromisoformat(value).strftime('%d %b %Y')
@@ -63,6 +66,7 @@ def _format_record_history(record, db):
         for key in keys:
             old,new=before.get(key),after.get(key)
             if old==new or (old in EMPTY and new in EMPTY): continue
+            if key in ('headcodes','headcode_operator_id') and 'headcode_services' in keys: continue
             if key in ('org_id','function_id','subfunction_id') and key[:-3] in keys: continue
             if key.endswith('_email') and key[:-6]+'_id' in keys:
                 idkey=key[:-6]+'_id'

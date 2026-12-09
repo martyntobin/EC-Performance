@@ -2,6 +2,7 @@ from milestone_schedule import schedule_report, plan_completion, FIELDS as SCHED
 """Read-only Power BI feed. Only explicitly selected reporting fields leave the app."""
 from delivery import plan_delivery, milestone_delivery
 from route_overview import geography
+from headcodes import decorate_services
 from performance_regions import region_labels
 import hashlib
 import hmac
@@ -16,6 +17,7 @@ FIELDS += ('subscribe_esip','subscribe_edison365','review_state','last_reviewed_
 FIELDS += SCHEDULE_FIELDS + ('expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display','performance_region','map_latitude','map_longitude','map_location_id','map_location_source','headcode_operator_id','headcode_operator_name')
 FIELDS += ('legacy_reference','actual_completion_date','next_review_date','escalation_required')
 FIELDS += ('reference','reference_number','plan_reference','source_problem_reference','closed_at','closed_by')
+FIELDS += ('headcode_services','headcodes_with_operators')
 
 
 def reporting_data(db):
@@ -43,7 +45,7 @@ def reporting_data(db):
         r['source_problem_reference'] = references.get(r.get('source_problem_id'))
         r.update(geography(r,plans.get(r.get('plan_id')) if kind not in ('plan','opportunity') else None))
         r['performance_region']=region_names.get(r['route_area'],r['route_area'])
-        r['headcode_operator_name']=units.get(r.get('headcode_operator_id'),{}).get('name','Operator not specified')
+        r.update(decorate_services(r,units))
         source = r if kind=='plan' else plans.get(r.get('plan_id'), {})
         r['system_model_id'] = source.get('system_model_id','')
         r['system_model_name'] = lookups.get(r['system_model_id'],{}).get('name','Unclassified')

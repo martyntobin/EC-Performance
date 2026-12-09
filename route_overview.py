@@ -1,30 +1,21 @@
 """Shared route geography. Locations and headcodes are entered, never inferred."""
-import re
+from headcodes import parse_headcodes, stored_services, compatibility_fields, legacy_operator_override
 from problem_statements import LDG_AREAS
 from rail_locations import valid_coordinates
 from scoring import is_closed
 
 UNKNOWN_AREA='Area not recorded'
 
-def parse_headcodes(value):
-    entries=value if isinstance(value,list) else re.split(r'[,;\s]+',(value or '').strip())
-    result=[]
-    for entry in entries:
-        code=entry.strip().upper()
-        if not code: continue
-        if not re.fullmatch(r'[0-9][A-Z][0-9]{2}',code):
-            raise ValueError('Use four-character headcodes such as 1Y16, separated by commas.')
-        if code not in result: result.append(code)
-    if len(result)>30: raise ValueError('Enter up to 30 headcodes.')
-    return result
-
 def geography(record, parent=None):
     source=record.get('problem_context') or {}
     inherited=geography(parent) if parent else {
         'route_area':source.get('ldg_area') or UNKNOWN_AREA,
         'specific_location':source.get('location_detail') or '',
-        'headcodes_display':', '.join(source.get('headcodes') or []),
-        'headcode_operator_id':source.get('headcode_operator_id','')}
+        **compatibility_fields(stored_services(source))}
+    services = stored_services(record) or stored_services(inherited)
+    if legacy_operator_override(record):
+        services = [{**s, 'operator_id':record['headcode_operator_id']} for s in services]
+    service_fields = compatibility_fields(services)
     area=record.get('ldg_area') or inherited['route_area']
     location=record.get('location_detail') or (inherited['specific_location'] if area==inherited['route_area'] else '')
     # A named but unpinned location must never inherit an unrelated pin.
@@ -37,8 +28,7 @@ def geography(record, parent=None):
     mapped=valid_coordinates(lat,lon)
     return {'route_area':area if area in LDG_AREAS else UNKNOWN_AREA,
             'specific_location':location,
-            'headcodes_display':', '.join(record.get('headcodes') or []) or inherited['headcodes_display'],
-            'headcode_operator_id':record.get('headcode_operator_id') or (inherited.get('headcode_operator_id','') if not record.get('headcodes') else ''),
+            **service_fields, 'headcodes_display':', '.join(service_fields['headcodes']),
             'map_latitude':lat if mapped else None, 'map_longitude':lon if mapped else None,
             'map_location_id':position.get('map_location_id',position.get('location_id','')),
             'map_location_source':position.get('map_location_source',position.get('location_source',''))}
@@ -49,9 +39,10 @@ def headcode_register(items):
     plans={r['_id']:r for r in items if r['kind']=='plan'}
     result={}
     for r in items:
-        for code in dict.fromkeys(r.get('headcodes_display','').split(', ')):
-            if not re.fullmatch(r'[0-9][A-Z][0-9]{2}',code): continue
-            row=result.setdefault((r.get('headcode_operator_id',''),code),{'operator_id':r.get('headcode_operator_id',''),'operator_name':r.get('headcode_operator_name','Operator not specified'),'headcode':code,'records':[],'open':0,'unplanned_issues':0,'roots':set(),
+        names = {s['operator_id']:s.get('operator_full_name',s.get('operator_name','Operator not specified')) for s in r.get('headcode_services',[])}
+        for service in stored_services(r):
+            code, operator = service['headcode'], service['operator_id']
+            row=result.setdefault((operator,code),{'operator_id':operator,'operator_name':names.get(operator,r.get('headcode_operator_name','Operator not specified')),'headcode':code,'records':[],'open':0,'unplanned_issues':0,'roots':set(),
                                         'counts':{k:0 for k in ('plan','risk','action','opportunity')}})
             row['records'].append(r)
             row['counts'][r['kind']]+=1

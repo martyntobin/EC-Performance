@@ -76,5 +76,6 @@ def test_geography_form_validation_conversion_and_audit(env):
     saved=db.planning_records.find_one({'_id':plan['_id']})
     assert saved['headcodes']==['1S04','1S06']
     assert saved['history'][-1]['after']['location_detail']=='Edinburgh Waverley'
-    assert b'1S04, 1S06' in get(c,'/planning/record/'+plan['_id']).data
+    detail=get(c,'/planning/record/'+plan['_id']).text
+    assert '1S04 · ' in detail and '1S06 · ' in detail
     assert post(c,edit,{**form,'location_detail':'Stale overwrite'}).status_code==409

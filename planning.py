@@ -20,7 +20,8 @@ from pymongo import ReturnDocument
 from itsdangerous import URLSafeSerializer, BadSignature
 
 from plan_timeline import build_timeline
-from route_overview import geography, parse_headcodes, headcode_register, UNKNOWN_AREA
+from route_overview import geography, headcode_register, UNKNOWN_AREA
+from headcodes import operator_metadata, form_rows, service_payload, stored_services, decorate_services, matches_service, legacy_operator_override
 from performance_regions import DEFAULT_REGIONS, region_document, region_labels
 from rail_locations import LOCATION_FIELDS, location_payload, search_locations
 from audit_display import format_history, public_actor
@@ -192,7 +193,8 @@ def register_planning(app, db, hierarchy, protected, page):
         ps, current, ids = period_context()
         kwargs['region_labels'] = region_names()
         kwargs['regions_document'] = region_document(db)
-        kwargs['headcode_operators'] = list(hierarchy.units.find({'kind':'organisation'}, {'name':1,'active':1}).sort('name',1))
+        kwargs['headcode_operators'] = [operator_metadata(r) for r in hierarchy.units.find({'kind':'organisation'}, {'name':1,'active':1}).sort('name',1)]
+        kwargs['headcode_form_rows'] = form_rows
         used_org_unit_ids = set()
         if kwargs.get('screen') in ('list', 'reports'):
             for item in records.find({'archived': False}, {'org_id':1, 'function_id':1, 'subfunction_id':1}):
@@ -224,9 +226,10 @@ def register_planning(app, db, hierarchy, protected, page):
             else records.find_one({'_id': r.get('plan_id'), 'kind': 'plan'}) or {})
         r.update(geography(r, model_source if r['kind'] not in ('plan','opportunity') else None))
         r['performance_region'] = region_names().get(r['route_area'],r['route_area'])
-        operator_id=r.get('headcode_operator_id')
-        operator=(loaded['units'].get(operator_id) if loaded is not None else hierarchy.units.find_one({'_id':operator_id,'kind':'organisation'})) if operator_id else None
-        r['headcode_operator_name']=operator['name'] if operator else 'Operator not specified'
+        operator_ids={s['operator_id'] for s in r['headcode_services'] if s['operator_id']}
+        operators=loaded['units'] if loaded is not None else {u['_id']:u for u in hierarchy.units.find(
+            {'_id':{'$in':list(operator_ids)},'kind':'organisation'}, {'name':1})} if operator_ids else {}
+        r.update(decorate_services(r, operators))
         r['system_model_id'] = model_source.get('system_model_id', '')
         model = (loaded['lookups'].get(('system_model', r['system_model_id'])) if loaded is not None
             else lookups.find_one({'_id': r['system_model_id'], 'kind': 'system_model'})) if r['system_model_id'] else None
@@ -387,7 +390,7 @@ def register_planning(app, db, hierarchy, protected, page):
             items.append({'id':r['_id'],'reference':r.get('reference',''),'title':r['title'],'kind':r['kind'],
                 'status':status,'rag':r['rag'],'explanation':r.get('rag_explanation',''),
                 'owner':(r.get('raised_by') or 'Not recorded') if r['kind']=='opportunity' else r['owner_name'],
-                'location':r['specific_location'],'region':r['performance_region'],'headcodes':r['headcodes_display'],
+                'location':r['specific_location'],'region':r['performance_region'],'headcodes':r['headcodes_with_operators'],
                 'url':nav_url('planning.detail',rid=r['_id'])})
         return {'records':items}
 
@@ -415,8 +418,7 @@ def register_planning(app, db, hierarchy, protected, page):
             if filters['model'] and r['system_model_name']!=filters['model']: continue
             rating=(r['rag'] or 'Not scored') if r['kind']!='opportunity' else 'Not applicable'
             if filters['rag'] and rating!=filters['rag']: continue
-            if filters['headcode_operator'] and (filters['headcode_operator'] if filters['headcode_operator']!='_unassigned' else '')!=r.get('headcode_operator_id'): continue
-            if filters['headcode'] and filters['headcode'].upper() not in r['headcodes_display'].split(', '): continue
+            if not matches_service(r, filters['headcode'], filters['headcode_operator']): continue
             haystack=' '.join([r['title'],r.get('reference',''),r['specific_location'],r['headcodes_display']]).casefold()
             if filters['q'] and filters['q'].casefold() not in haystack: continue
             if filters['area'] and r['route_area']!=filters['area']: continue
@@ -618,12 +620,7 @@ def register_planning(app, db, hierarchy, protected, page):
             area=form.get('ldg_area',previous.get('ldg_area',''))
             if area and area not in LDG_AREAS: raise ValueError('Select a valid Performance Region.')
             location_values={'ldg_area':area,
-                **location_payload(form,previous),
-                'headcodes':parse_headcodes(form.get('headcodes',previous.get('headcodes',[]))),
-                'headcode_operator_id':form.get('headcode_operator_id',previous.get('headcode_operator_id',''))}
-            operator_id=location_values['headcode_operator_id']
-            if operator_id and not hierarchy.units.find_one({'_id':operator_id,'kind':'organisation'}):
-                raise ValueError('Choose a valid train operator for the headcodes.')
+                **location_payload(form,previous), **service_payload(form,previous,hierarchy.units)}
         if kind == 'opportunity':
             value = {'title': text(form, 'title', 'Problem title', True, 200),
                      'problem': text(form, 'problem', 'Problem statement', True),
@@ -765,6 +762,9 @@ def register_planning(app, db, hierarchy, protected, page):
 
     def form_page(kind, record=None, error=None):
         data = request.form if request.method == 'POST' else record or {'raised_by':g.user['name'], 'date_raised':today().isoformat(), 'plan_id': request.args.get('plan_id', ''), **(hierarchy.profile(g.user) or {})}
+        if request.method == 'GET' and record and legacy_operator_override(record):
+            parent=records.find_one({'_id':record.get('plan_id'), 'kind':'plan'}) if record.get('plan_id') else None
+            data={**data, 'headcode_services':geography(record,parent)['headcode_services']}
         return render('form', title=('Edit ' if record else 'New ') + ('problem statement' if kind=='opportunity' else kind), kind=kind, record=record, values=data,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error, creation_token=plan_creation_token() if kind=='plan' and not record else '')
 
@@ -839,7 +839,7 @@ def register_planning(app, db, hierarchy, protected, page):
         if source.get('evidence'): description += '\n\nFurther detail / evidence:\n' + source['evidence']
         values = {'title':source['title'], 'description':description, 'org_id':source.get('org_id',''),
                   'system_model_id':model['_id'] if model else '', 'source_revision':source['revision'],
-                  'ldg_area':source.get('ldg_area',''),'location_detail':source.get('location_detail',''),'headcodes':source.get('headcodes',[]),'headcode_operator_id':source.get('headcode_operator_id',''),**{k:source[k] for k in LOCATION_FIELDS if k in source}}
+                  'ldg_area':source.get('ldg_area',''),'location_detail':source.get('location_detail',''),'headcode_services':stored_services(source),**{k:source[k] for k in LOCATION_FIELDS if k in source}}
         if request.method=='POST':
             try:
                 pending = source.get('conversion_pending')
@@ -847,7 +847,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     revision = number(request.form.get('source_revision'),1,2147483647)
                     value = payload('plan',request.form)
                     value['source_problem_id'] = rid
-                    value['problem_context'] = {k:source.get(k) for k in ['wsm_area','ldg_area',*LOCATION_FIELDS,'headcodes','headcode_operator_id','source_organisation','raised_by','date_raised','problem','evidence','effort_score'] + [k for k,_ in IMPACT_FIELDS]}
+                    value['problem_context'] = {k:source.get(k) for k in ['wsm_area','ldg_area',*LOCATION_FIELDS,'headcodes','headcode_operator_id','headcode_services','source_organisation','raised_by','date_raised','problem','evidence','effort_score'] + [k for k,_ in IMPACT_FIELDS]}
                     pending = {'_id':'problem-plan-'+rid,'kind':'plan',**value,'revision':1,'archived':False,
                                'created':stamp(),'updated':stamp(),'created_by':str(g.user['_id']),
                                'history':[event('Created from problem statement',after={'source_problem_id':rid})],
@@ -885,7 +885,8 @@ def register_planning(app, db, hierarchy, protected, page):
                 comment = text(request.form, 'comment', 'Update note', maximum=5000)
                 if value.get('status') != old.get('status') and not comment:
                     raise ValueError('Explain the status change in the update note.')
-                before = {key: old.get(key) for key in value if old.get(key) != value[key]}
+                audit_old = {**old, 'headcode_services':stored_services(old)}
+                before = {key: audit_old.get(key) for key in value if audit_old.get(key) != value[key]}
                 after = {key: value[key] for key in before}
                 pushes = {'history': event('Updated', before, after, comment)}
                 pending = assignments.events(value, old, g.user)
@@ -1112,7 +1113,7 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind in ('risk', 'action'): fields += ['closed_at', 'closed_by', 'closure_comment']
         query = listing_query(kind,active_export=True)
         if kind=='action': fields += ['owner_name','owner_email','forum_id','forum_name']
-        fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display','performance_region','map_latitude','map_longitude','map_location_id','map_location_source','headcode_operator_id','headcode_operator_name']
+        fields += ['system_model_id', 'system_model_name', 'source_problem_id','expected_completion_date','expected_completion_period','route_area','specific_location','headcodes_display','performance_region','map_latitude','map_longitude','map_location_id','map_location_source','headcode_operator_id','headcode_operator_name','headcodes_with_operators']
         if kind=='milestone': fields += list(SCHEDULE_FIELDS)
         if kind=='plan': fields += ['review_state','last_reviewed_date','review_due_date','overdue_milestones','missed_original_milestones','slipped_milestones','repeated_movement_milestones','max_periods_moved']
         if kind=='opportunity': fields += ['wsm_area','ldg_area','source_organisation','raised_by','date_raised','effort_score'] + [k for k,_ in IMPACT_FIELDS]
