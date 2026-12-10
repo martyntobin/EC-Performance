@@ -227,7 +227,7 @@ def create_app(config=None, database=None):
             sessions.delete_one({"_id": digest(session["access"])})
         session.clear()
 
-    def sign_in(account):
+    def sign_in(account, *, record_login=True):
         g.security_identity = account
         app.extensions['assignments'].claim(account)
         sign_out()
@@ -240,6 +240,8 @@ def create_app(config=None, database=None):
                 "expires": now() + app.permanent_session_lifetime,
             }
         )
+        if record_login:
+            users.update_one({"_id": account["_id"]}, {"$max": {"last_login_at": now()}})
         session.permanent = True
         session["access"] = raw
 
@@ -535,7 +537,7 @@ def create_app(config=None, database=None):
                 )
                 if not updated:
                     abort(409)
-                sign_in(updated)
+                sign_in(updated, record_login=False)
                 flash("Password changed. Other sessions have been signed out.")
             else:
                 abort(400)
@@ -545,48 +547,7 @@ def create_app(config=None, database=None):
     @app.get("/review")
     @protected(admin=True)
     def review():
-        status = request.args.get("status", "pending")
-        if status not in (*STATES, "recovery"):
-            abort(400)
-        query = (
-            {"recovery": True, "status": "active"}
-            if status == "recovery"
-            else {"status": status}
-        )
-        number = max(1, min(request.args.get("page", 1, type=int), 10000))
-        if status == "pending":
-            records = list(users.aggregate([
-                {"$match": query},
-                {"$project": {"password_hash": 0, "link_hash": 0}},
-                {"$addFields": {"_review_requested_at": {
-                    "$ifNull": ["$access_requested_at", "$created"],
-                }}},
-                {"$sort": {"_review_requested_at": -1, "_id": -1}},
-                {"$skip": (number - 1) * 25},
-                {"$limit": 26},
-                {"$project": {"_review_requested_at": 0}},
-            ]))
-        else:
-            records = list(
-                users.find(query, {"password_hash": 0, "link_hash": 0})
-                .sort([("created", 1), ("_id", 1)])
-                .skip((number - 1) * 25)
-                .limit(26)
-            )
-        for record in records:
-            record.update(hierarchy.profile(record) or {})
-        counts = {s: users.count_documents({"status": s}) for s in STATES}
-        counts["recovery"] = users.count_documents(
-            {"recovery": True, "status": "active"}
-        )
-        return page(
-            "review",
-            records=records[:25],
-            status=status,
-            counts=counts,
-            number=number,
-            more=len(records) > 25,
-        )
+        return app.extensions['user_management'].render(default_status='pending')
 
     @app.post("/review/<uid>")
     @protected(admin=True)
@@ -692,7 +653,7 @@ def create_app(config=None, database=None):
                 "revoke": "Access revoked.",
             }[action]
         )
-        return redirect(url_for("review", status=target["status"]), 303)
+        return redirect(url_for('planning.config', section='people', id=uid, status=target['status']), 303)
 
     @app.errorhandler(CSRFError)
     def csrf_error(error):
@@ -737,6 +698,8 @@ def create_app(config=None, database=None):
             return page("problem", title=title, message=detail), code
 
         app.register_error_handler(code, handler)
+    from user_management import UserManagement
+    app.extensions['user_management'] = UserManagement(database, hierarchy, page)
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     register_planning(app, database, hierarchy, protected, page)

@@ -642,9 +642,8 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 'actor': g.user['email'], 'actor_id': str(g.user['_id']), 'target': target['email'], 'target_id': uid,
                 'before': {'performance_feedback_approval': bool(target.get('performance_feedback_approval'))}, 'after': {'performance_feedback_approval': enabled}})
             flash('Performance feedback approval updated. The change applies immediately.')
-            return redirect(url_for('feedback.permissions'), 303)
-        return staff_page('permissions', title='Performance feedback approval',
-                          people=list(db.users.find({'status': 'active', 'role': {'$in': ['member','admin']}}, {'name':1,'email':1,'owner':1,'performance_feedback_approval':1}).sort('name', 1)))
+            return redirect(url_for('planning.config', section='people', id=uid), 303)
+        return app.extensions['user_management'].render()
 
     from feedback_review import register_review
     register_review(bp, app, db, service, staff, staff_page)

@@ -25,11 +25,11 @@ def test_new_request_appears_on_first_page_above_imported_backlog(env):
     assert response.status_code == 303
     first = get(admin, "/review")
     assert first.status_code == 200
-    assert b"<h2>Spencer Jones</h2>" in first.data
-    assert first.data.index(b"<h2>Spencer Jones</h2>") < first.data.index(b"Imported colleague")
+    assert b">Spencer Jones</a>" in first.data
+    assert first.data.index(b">Spencer Jones</a>") < first.data.index(b"Imported colleague")
     second = get(admin, "/review?page=2")
-    first_names = re.findall(rb"<h2>(.*?)</h2>", first.data)
-    second_names = re.findall(rb"<h2>(.*?)</h2>", second.data)
+    first_names = re.findall(rb'class="user-name"[^>]*>(.*?)</a>', first.data)
+    second_names = re.findall(rb'class="user-name"[^>]*>(.*?)</a>', second.data)
     assert not set(first_names).intersection(second_names)
     assert len(first_names) + len(second_names) == 31
 
@@ -59,6 +59,6 @@ def test_pending_order_uses_access_request_time_for_imported_accounts(env):
     ])
     response = get(admin, "/review")
     assert response.status_code == 200
-    assert re.findall(rb"<h2>(.*?)</h2>", response.data) == [
+    assert re.findall(rb'class="user-name"[^>]*>(.*?)</a>', response.data) == [
         b"Recent imported request", b"New account request", b"Earlier imported request",
     ]

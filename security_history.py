@@ -5,7 +5,7 @@ from flask import abort, g, request
 from pymongo.errors import PyMongoError
 from werkzeug.exceptions import HTTPException
 
-FIELDS = ('role', 'status', 'pbr_access')
+FIELDS = ('role', 'status', 'pbr_access', 'performance_feedback_approval')
 
 def register_security_history(app, db, protected, page):
     events = db.security_events

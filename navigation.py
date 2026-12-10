@@ -7,7 +7,7 @@ from record_references import RecordReferences
 
 
 LABELS = {
-    '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Performance feedback approval',
+    '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Users and access', '/planning/settings/people': 'Users and access', '/review': 'Users and access',
     '/workspace': 'Overview', '/planning': 'Overview',
     '/planning/route-overview': 'Route overview', '/planning/progress-report': 'Progress report',
     '/planning/subscription-reports': 'Reports', '/planning/reports': 'PBR reports',
@@ -102,7 +102,7 @@ def navigation_context(view, values):
     if not g.user:
         return None
     title = values.get('title') or {'settings': 'Settings', 'account': 'My account',
-                                   'review': 'Account approvals', 'profile': 'Your organisation'}.get(view, 'Overview')
+                                   'review': 'Users and access', 'users': 'Users and access', 'profile': 'Your organisation'}.get(view, 'Overview')
     record = values.get('record')
     contextual = values.get('screen') in ('detail', 'form', 'quick', 'quick_add_milestone', 'close')
     if record and record.get('reference'):

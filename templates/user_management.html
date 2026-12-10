@@ -1,0 +1,62 @@
+<div class="page-heading"><div><h1 id="page-title">Users and access</h1><p class="intro">Manage account approval, permissions and feedback access in one place.</p></div></div>
+<div class="user-summary"><a href="{{ directory_url(status='all',page=1,id=none) }}">{{ counts.all }} accounts</a><a href="{{ directory_url(status='pending',page=1,id=none) }}">{{ counts.pending }} pending approval</a><a href="{{ directory_url(status='recovery',page=1,id=none) }}">{{ counts.recovery }} recovery requests</a></div>
+{% if chosen %}
+<section class="user-editor" aria-labelledby="user-editor-title">
+  <div class="user-editor-heading"><div><h2 id="user-editor-title">{{ chosen.name }}</h2><p>{{ chosen.email }}</p></div><a href="{{ directory_url(id=none) }}">Close details</a></div>
+  <div class="user-editor-grid">
+    <section><h3>Permissions and organisation</h3>
+    {% if g.user.owner or chosen.role!='admin' %}
+      <form method="post" action="{{ url_for('planning.config',section='people',id=chosen._id) }}" class="stack">
+        {{ csrf() }}<input type="hidden" name="id" value="{{ chosen._id }}"><input type="hidden" name="revision" value="{{ chosen.version }}">
+        <label class="field"><span>Portal role</span><select name="role" required>{% for key,label in role_labels.items() if (key!='admin' or (g.user.owner and chosen.status=='active')) and (not chosen.owner or key=='admin') %}<option value="{{ key }}" {% if request.form.get('role',chosen.role)==key %}selected{% endif %}>{{ label }}{{ ' · read only' if key=='viewer' else ' · edit records' if key=='member' else ' · manage settings and approve accounts' }}</option>{% endfor %}</select></label>
+        <label class="check"><input type="checkbox" name="pbr_access" value="yes" {% if (request.form.get('pbr_access')=='yes' if request.method=='POST' else chosen.pbr_access) %}checked{% endif %}> Can generate PBR reports</label>
+        <p class="muted">Administrators can generate PBR reports automatically.</p>
+        {{ membershipfields(chosen) }}
+        <button class="primary">Save user permissions</button><small>Saving these permissions signs out the user’s existing sessions.</small>
+      </form>
+    {% else %}<p class="muted">Only the portal owner can change administrator permissions.</p>{% endif %}
+    </section>
+    <section class="user-access-controls"><h3>Account approval</h3>
+      <p><span class="user-status" data-status="{{ chosen.status }}">{{ status_labels.get(chosen.status,chosen.status) }}</span>{% if chosen.owner %} <strong>Portal owner</strong>{% endif %}</p>
+      {% if chosen.legacy_imported and not chosen.access_requested_at %}<p class="muted">Imported account · awaiting an access request.</p>{% elif chosen.access_requested_at or chosen.created %}<p class="muted">Requested {{ (chosen.access_requested_at or chosen.created).strftime('%d %b %Y') }}</p>{% endif %}
+      <div class="user-account-actions">
+      {% if chosen.status in ['pending','declined','revoked'] and (chosen.role!='admin' or g.user.owner) %}{{ reviewbutton(chosen,'approve','Approve and create link','Approve access for ' ~ chosen.name ~ ' (' ~ chosen.email ~ ') and send their activation email?') }}{% endif %}
+      {% if chosen.status=='pending' %}{{ reviewbutton(chosen,'decline','Decline','Decline this request?') }}{% endif %}
+      {% if chosen.status=='invited' and (chosen.role!='admin' or g.user.owner) %}{{ reviewbutton(chosen,'reissue','Reissue activation link','Send a new activation email to ' ~ chosen.name ~ ' (' ~ chosen.email ~ ')? Their previous activation link will stop working.') }}{% endif %}
+      {% if chosen.status=='active' and chosen.recovery and (chosen.role!='admin' or g.user.owner) %}{{ reviewbutton(chosen,'reset','Issue recovery link','Send a password-reset email to ' ~ chosen.name ~ ' (' ~ chosen.email ~ ')?') }}{% endif %}
+      {% if chosen.status in ['active','invited'] and not chosen.owner and (chosen.role!='admin' or g.user.owner) %}{{ reviewbutton(chosen,'revoke','Revoke access','Revoke access and invalidate all sessions?') }}{% endif %}
+      </div>
+      <p class="muted">Check the person’s identity and business need before approving. Activation and recovery emails require confirmation.</p>
+      <div class="user-feedback-access"><h3>Performance feedback access</h3>
+        {% if g.user.owner and chosen.status=='active' and chosen.role in ['member','admin'] %}
+        <form method="post" action="{{ url_for('feedback.permissions') }}" class="stack">
+          {{ csrf() }}<input type="hidden" name="id" value="{{ chosen._id }}">
+          <label class="check"><input type="checkbox" name="enabled" value="yes" {% if chosen.performance_feedback_approval %}checked{% endif %}> Can view and manage performance feedback</label>
+          <p class="muted">Includes submitter contact details and private correspondence.</p>
+          <button class="secondary" data-confirm="Save performance feedback access for {{ chosen.name }} ({{ chosen.email }})?">Save feedback access</button>
+        </form>
+        {% elif not g.user.owner %}<p class="muted">Only the portal owner can change feedback access.</p>
+        {% else %}<p class="muted">Available once the account is active with a Member or Administrator role.</p>{% endif %}
+      </div>
+      <div class="user-last-login"><h3>Last logged in</h3>{% if chosen.last_login_display %}<time datetime="{{ chosen.last_login_display.isoformat() }}">{{ chosen.last_login_display.strftime('%d %b %Y · %H:%M %Z') }}</time>{% else %}<p class="muted">Not recorded</p>{% endif %}</div>
+    </section>
+  </div>
+</section>
+{% endif %}
+<form method="get" action="{{ url_for('planning.config',section='people') }}" class="user-filters">
+  <label class="field"><span>Search name or email</span><input name="q" type="search" value="{{ search }}" maxlength="150"></label>
+  <label class="field"><span>Account status</span><select name="status">{% for key,label in status_labels.items() %}<option value="{{ key }}" {% if status==key %}selected{% endif %}>{{ label }} ({{ counts[key] }})</option>{% endfor %}</select></label>
+  <button class="secondary">Apply filters</button><a href="{{ url_for('planning.config',section='people') }}">Clear</a>
+</form>
+<p class="muted user-directory-note">Last logged in shows successful sign-ins in UK time. “Not recorded” means no reliable sign-in date is available.{% if status=='pending' %} Newest access requests first.{% endif %}</p>
+<div class="table-wrap user-directory-wrap"><table class="user-directory mobile-card-table"><colgroup><col class="user-name-col"><col class="user-state-col"><col class="user-permissions-col"><col class="user-login-col"><col class="user-manage-col"></colgroup>
+  <thead><tr><th>User</th><th>Account</th><th>Permissions</th><th>Last logged in</th><th>Manage</th></tr></thead><tbody>
+  {% for u in records %}<tr{% if chosen and chosen._id==u._id %} class="user-selected"{% endif %}>
+    <td data-label="User"><a class="user-name" href="{{ directory_url(id=u._id) }}">{{ u.name }}</a><small>{{ u.email }}</small><small>{{ u.org or 'Organisation not set' }}{% if u.function %} / {{ u.function }}{% endif %}{% if u.subfunction %} / {{ u.subfunction }}{% endif %}</small></td>
+    <td data-label="Account"><span class="user-status" data-status="{{ u.status }}">{{ status_labels.get(u.status,u.status) }}</span>{% if u.recovery and u.status=='active' %}<small class="user-recovery">Recovery requested</small>{% endif %}{% if u.legacy_imported and not u.access_requested_at %}<small>Awaiting access request</small>{% endif %}</td>
+    <td data-label="Permissions"><strong>{{ 'Portal owner' if u.owner else role_labels.get(u.role,u.role) }}</strong><small>PBR: {{ 'Yes' if u.pbr_access or u.role=='admin' else 'No' }}</small><small>Feedback: {{ 'Yes' if u.performance_feedback_approval and u.status=='active' and u.role in ['member','admin'] else 'No' }}</small></td>
+    <td data-label="Last logged in">{% if u.last_login_display %}<time datetime="{{ u.last_login_display.isoformat() }}">{{ u.last_login_display.strftime('%d %b %Y') }}<small>{{ u.last_login_display.strftime('%H:%M %Z') }}</small></time>{% else %}<span class="muted">Not recorded</span>{% endif %}</td>
+    <td data-label="Manage"><a class="button secondary small" href="{{ directory_url(id=u._id) }}" aria-label="Manage {{ u.name }}">Manage</a></td>
+  </tr>{% else %}<tr><td colspan="5">No accounts match these filters.</td></tr>{% endfor %}
+  </tbody></table></div>
+<div class="actions user-pagination"><span>Page {{ number }}</span>{% if number>1 %}<a href="{{ directory_url(page=number-1,id=none) }}">Previous page</a>{% endif %}{% if more %}<a href="{{ directory_url(page=number+1,id=none) }}">Next page</a>{% endif %}</div>

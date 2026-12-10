@@ -75,8 +75,10 @@ def test_settings_home_and_all_sections_are_reachable(env):
     app,db=env;c=owner(app)
     home=get(c,'/settings').data.decode()
     tiles=re.findall(r'<a href="([^"]+)"[^>]*class="settings-tile"',home)
-    assert len(tiles)==19
-    assert '/planning/feedback-access' in tiles
+    assert len(tiles)==17
+    assert '/planning/feedback-access' not in tiles
+    assert '/planning/settings/people' in tiles
+    assert 'Users and access' in home
     assert '/planning/settings/regions' in tiles
     assert "/security-history" in tiles
     for href in tiles:

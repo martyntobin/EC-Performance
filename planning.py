@@ -1366,6 +1366,8 @@ def register_planning(app, db, hierarchy, protected, page):
     def config(section):
         if section not in ('rag', 'periods', 'forum', 'flag', 'link', 'system_model', 'people', 'email', 'overview', 'regions'):
             abort(404)
+        if section == 'people' and request.method == 'GET':
+            return app.extensions['user_management'].render()
         error = None
         if request.method == 'POST':
             try:
@@ -1426,6 +1428,8 @@ def register_planning(app, db, hierarchy, protected, page):
                         raise ValueError('Choose a valid permission level.')
                     if (target.get('owner') and role != 'admin') or (not g.user.get('owner') and (role == 'admin' or target['role'] == 'admin')):
                         abort(403)
+                    if role == 'admin' and target['status'] != 'active':
+                        raise ValueError('Activate the account before granting administrator access.')
                     membership = hierarchy.path(form.get('org_id'), form.get('function_id'), form.get('subfunction_id'))
                     patch = {**membership, 'role': role, 'pbr_access': form.get('pbr_access') == 'yes', 'updated': stamp()}
                     if not db.users.update_one({'_id': target['_id'], 'version': number(form.get('revision'),1,2147483647)}, {'$set': patch, '$inc': {'version':1}, '$push': {'profile_history': event('Access / profile updated', after=patch)}}).matched_count:
@@ -1441,14 +1445,14 @@ def register_planning(app, db, hierarchy, protected, page):
                 else:
                     abort(400)
                 flash('Settings saved.')
-                return redirect(url_for('planning.config', section=section), 303)
+                return redirect(url_for('planning.config', section=section, **({'id': uid} if section=='people' else {})), 303)
             except (ValueError, HierarchyError) as exc:
                 error = str(exc)
+        if section == 'people':
+            return app.extensions['user_management'].render(error=error)
         chosen = None
         if section == 'periods' and request.args.get('id'):
             chosen = periods.find_one({'_id': request.args['id']})
-        if section == 'people' and ObjectId.is_valid(request.args.get('id','')):
-            chosen = db.users.find_one({'_id': ObjectId(request.args['id'])}, {'password_hash': 0, 'link_hash': 0})
         stats = []
         if section == 'overview':
             for unit in hierarchy.all():
@@ -1458,7 +1462,6 @@ def register_planning(app, db, hierarchy, protected, page):
                         **{k: records.count_documents({'kind': k, 'function_id': unit['_id'], 'archived':False}) for k in KINDS}})
         return render('config', title='Settings', section=section, rule_doc=settings.find_one({'_id':'rag'}), rule_labels=RULE_LABELS,
                       entries=list(lookups.find({'kind':section}).sort('name',1)), chosen=chosen,
-                      all_people=list(db.users.find({}, {'name':1,'email':1,'role':1,'status':1,'pbr_access':1}).sort('name',1)) if section=='people' else [],
                       email_templates=list(settings.find({'_id': {'$in':['email-period','email-overdue']}})), stats=stats, error=error), 400 if error else 200
 
     @bp.route('/planning/notifications', methods=['GET', 'POST'])
