@@ -111,6 +111,7 @@ def navigation_context(view, values):
     elif values.get('screen') == 'quick_add_milestone':
         subject = values.get('milestone') or values.get('plan') or {}
         title = ('Edit milestone' if values.get('milestone') else 'Add milestone') + ' · ' + subject.get('reference', '')
+    contextual = contextual or (view=='feedback' and values.get('feedback_screen')=='detail')
     source = source_path() if contextual else None
     if not source and record:
         parent = record.get('plan_id')

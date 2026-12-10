@@ -43,13 +43,16 @@ def headcode_register(items):
         for service in stored_services(r):
             code, operator = service['headcode'], service['operator_id']
             row=result.setdefault((operator,code),{'operator_id':operator,'operator_name':names.get(operator,r.get('headcode_operator_name','Operator not specified')),'headcode':code,'records':[],'open':0,'unplanned_issues':0,'roots':set(),
-                                        'counts':{k:0 for k in ('plan','risk','action','opportunity')}})
+                                        'counts':{k:0 for k in ('plan','risk','action','opportunity','feedback')}})
             row['records'].append(r)
             row['counts'][r['kind']]+=1
             closed=is_closed(r) or r.get('rag')=='Complete' or (r['kind']=='opportunity' and r.get('status') in ('Reject','Not progressing','Delivered'))
+            closed = closed or (r['kind']=='feedback' and r.get('status')=='Reviewed')
             row['open']+=not closed
             linked=plans.get(r.get('plan_id'))
-            row['roots'].add(linked['_id'] if linked else r['_id'])
+            # A feedback case and its follow-up action are one source, not a recurrence.
+            root = 'feedback-case-'+r['source_feedback_id'] if r.get('source_feedback_id') else r['_id']
+            row['roots'].add(linked['_id'] if linked else root)
             if r['kind'] in ('risk','opportunity') and not closed and (not linked or linked.get('rag')=='Complete'):
                 row['unplanned_issues']+=1
     for row in result.values(): row['independent_records']=len(row.pop('roots'))

@@ -4,7 +4,7 @@
   const mapElement = document.querySelector('[data-route-map]');
   const pickers = document.querySelectorAll('[data-location-picker]');
   if ((!mapElement && !pickers.length) || !window.L) return;
-  const labels = {plan:'Plan',risk:'Risk',action:'Action',opportunity:'Problem statement'};
+  const labels = {plan:'Plan',risk:'Risk',action:'Action',opportunity:'Problem statement',feedback:'Feedback'};
   const attribution = 'Rail data: Network Rail / GB Railway Data Ltd / Raileasy UK · <a href="/static/rail/SOURCES.md">Sources & licence</a>';
   let lines;
   function coordinates(lat,lon) { return Number.isFinite(lat) && Number.isFinite(lon) && lat>=49 && lat<=61.5 && lon>=-9 && lon<=3; }
@@ -54,7 +54,7 @@
             const item=node('li'),link=node('a',r.reference+' · '+r.title);link.href=r.url;
             item.append(link,node('small',labels[r.kind]+' · '+r.status+(r.rag?' · '+r.rag:'')));
             if(r.explanation)item.lastChild.title=r.explanation;
-            item.append(node('small','Owner / raised by: '+r.owner));
+            item.append(node('small',(r.kind==='feedback'?'Feedback owner: ':'Owner / raised by: ')+r.owner));
             if(r.location)item.append(node('small',r.location));
             if(r.headcodes)item.append(node('small','Headcodes: '+r.headcodes));
             list.append(item);

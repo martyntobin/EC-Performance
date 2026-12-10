@@ -7,7 +7,7 @@ service and database. No extra web service is required.
 
 - `FEEDBACK_BASE_URL=https://feedback.ecperformance.co.uk`
 - `FEEDBACK_PUBLIC_ENABLED=true` enables new public submissions. Default: disabled.
-- `MAIL_FEEDBACK_ENABLED=true` permits staff-triggered notifications through the
+- `MAIL_FEEDBACK_ENABLED=true` enables opt-in acknowledgement, owner-allocation and staff-response emails through the
   existing Resend `RESEND_API_KEY` and `MAIL_FROM`. Default: disabled. Account and
   assignment mail switches remain independent.
 
@@ -23,7 +23,7 @@ The root redirects to `/feedback`; existing portal URLs are unchanged.
 No users are automatically approved. The portal owner grants/removes Performance
 feedback approval for active members or administrators (including themselves) in
 Settings → Performance feedback approval. Administrator status alone does not grant
-access. Replies are configured to stay in the system; feedback emails remain disabled. Revocation takes effect on the next request;
+access. Revocation takes effect on the next request;
 role changes to viewer or suspension also remove access. Permission changes are
 recorded in security history. Feedback managers can access all feedback cases.
 
@@ -32,35 +32,61 @@ further details status. Marking Reviewed requires a review outcome. New details
 are highlighted independently of the status until staff save a review. Internal
 notes and status history are never returned by the submitter-facing routes.
 
+People who request a response receive an acknowledgement on submission with a
+seven-calendar-day response target, calculated from the London submission date.
+An allocation email goes to that same saved address when an owner is assigned or
+changed. Name/email alone do not imply consent. Existing cases are not sent a
+batch of historical acknowledgements when email is enabled.
+
 Staff preview a reply and confirm its recipient before publishing it. Email mode
-publishes the reply to the private conversation and sends only a notification and
-private link to the original submitter address. No automatic receipt, status or
-assignment emails are sent by feedback workflows. Notification acceptance does
-not prove delivery. An uncertain provider outcome is displayed explicitly and is
-not automatically retried. Check the provider before preparing another response.
+includes the response text and a link to provide further details. Delivery outcomes
+are recorded separately from the conversation. Provider acceptance is not proof
+of inbox delivery. Ambiguous requests are not automatically retried. Email updates
+shows safe failure details (HTTP status or connection/timeout category, never the
+provider error body). A failed acknowledgement can be retried after staff check
+the provider and explicitly confirm the saved recipient; the original notification
+identity and response deadline are reused. Concurrent or repeated clicks cannot
+send a second retry. Account and assignment email settings are independent.
 
 Private conversation links use case-scoped HMAC capabilities in URL fragments,
 which are removed before POST redemption. They do not create portal accounts.
-They expire after 180 days, extended by a published response. Staff can replace a
-link, immediately revoking previous links and submitter sessions. A link holder
-can read and add to that case's public conversation; users are told to keep it
-private. Email addresses are supplied by the submitter, not verified identities.
+They expire after 180 days, extended by a published response. The raw private-link panel is hidden; email links retain access for follow-up.
+A link holder can read and add to that case's public conversation. Email addresses are supplied by the submitter, not verified identities.
 There is no email-based account lookup or unauthenticated case search.
 
 ## Linked work
+
+Allocating an owner automatically creates one review action due on the original
+response target. The owner needs a complete business profile. Reassignment transfers
+the open action without restarting its deadline; completion requires a comment.
+Completed review actions remain complete. Separate follow-up work is still available.
 
 Create an Action, Risk or Problem Statement from a feedback case. Existing planning
 forms and validation collect the missing assessment fields. Action owner and due
 date are mandatory. Staff are warned that the new planning record is visible to
 approved planning users; private correspondence and contact details are not copied.
 
-Each case can create one record per type. Deterministic record IDs prevent duplicate
+Each case can create one additional record per type, alongside its automatic review action. Deterministic record IDs prevent duplicate
 creation on retries. Record insertion precedes backlink/audit reconciliation so a
 retry recovers from a partial write. Follow-up creation changes Received to
 Acknowledged, never to Reviewed. The case shows the linked record's current status
 and action deadline; staff decide when to mark the feedback Reviewed. The planning
 record retains its source reference and creation audit, including when it is linked
 to a plan. Assignment notifications are queued without delivery.
+
+## Route overview and deletion
+
+Authorised feedback managers see a Feedback map toggle. The map includes recorded
+rail locations/manual pins, feedback statuses and headcode/operator pairs, and lists
+unlocated cases without guessing their coordinates. The initial map data contains
+no contact details or conversation text. Compact subject/status/owner details load
+only when a pin or headcode is opened; permissions are checked again on every
+request. Loading map data does not run feedback workflows or send email.
+
+Reviewed cases can still be filtered on the map. Deleted cases are excluded from
+pins, headcodes and fetched details. Confirmed deletion removes the case from the
+inbox and revokes submitter access while retaining the audit and linked planning
+records; it is not permanent data erasure. Linked work is completed separately.
 
 ## Validation and release
 

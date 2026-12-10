@@ -113,17 +113,18 @@ class Feedback:
         for notification in case.get('notifications', []):
             self.mail.update_one({'_id': notification['id']}, {'$setOnInsert': {
                 'feedback_id': case['_id'], 'kind': notification['kind'],
-                'created': notification['at'], 'status': 'pending'}}, upsert=True)
+                'created': notification['at'], 'status': 'pending', 'attempt_count':0}}, upsert=True)
             if notification['kind']=='allocation' and notification.get('owner_id') != case.get('assigned_to'):
                 self.mail.update_one({'_id':notification['id'],'status':'pending'}, {'$set':{'status':'superseded'}})
                 continue
             claimed = self.mail.find_one_and_update({'_id': notification['id'], 'status': 'pending'},
-                {'$set': {'status': 'sending', 'attempted_at': now()}}, return_document=ReturnDocument.AFTER)
+                {'$set': {'status': 'sending', 'attempted_at': now()}, '$inc':{'attempt_count':1}}, return_document=ReturnDocument.AFTER)
             if not claimed:
                 continue
             result = feedback_mail.send_notification(self.app.config, case, notification, self.link(case))
             self.mail.update_one({'_id': notification['id'], 'status': 'sending'}, {'$set': {
-                'status': result['status'], 'provider_id': result.get('provider_id',''), 'finished_at': now()}})
+                'status': result['status'], 'provider_id': result.get('provider_id',''), 'finished_at': now(),
+                'failure_reason':result.get('failure_reason',''), 'http_status':result.get('http_status')}})
         return case
 
     def token(self, case):
@@ -442,6 +443,39 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             return redirect(url_for('feedback.inbox'), 303)
         return staff_page('delete', title='Delete '+case['reference'], case=case, linked=service.linked(fid))
 
+    @bp.route('/planning/feedback/<fid>/retry-acknowledgement', methods=['GET', 'POST'])
+    @staff
+    def retry_acknowledgement(fid):
+        case = service.get(fid)
+        notification = next((n for n in case.get('notifications',[]) if n['kind']=='acknowledgement'),None)
+        delivery = service.mail.find_one({'_id':notification['id']}) if notification else None
+        if not delivery: abort(404)
+        if not feedback_mail.opted_in(case) or not feedback_mail.ready(app.config): abort(409)
+        if delivery['status'] not in ('unconfirmed','disabled'):
+            return redirect(url_for('feedback.detail',fid=fid),303)
+        if request.method=='POST':
+            if request.form.get('confirm')!='yes': abort(400)
+            if request.form.get('attempt_count')!=str(delivery.get('attempt_count',1)): abort(409)
+            query={'_id':delivery['_id'],'status':delivery['status'],
+                   'attempt_count':delivery['attempt_count'] if 'attempt_count' in delivery else {'$exists':False}}
+            claimed=service.mail.find_one_and_update(query, {'$set':{'status':'sending','attempted_at':now(),
+                'attempt_count':delivery.get('attempt_count',1)+1,'retried_by':str(g.user['_id'])}},
+                return_document=ReturnDocument.AFTER)
+            if not claimed: abort(409)
+            service.cases.update_one({'_id':fid,'deleted':{'$ne':True}}, {'$set':{'updated':now()},
+                '$inc':{'revision':1},'$push':{'history':service.event('Acknowledgement retry requested',
+                    'Confirmed retry to the saved submitter address; original response target retained.')}})
+            # Reuse the original notification identity; never change the recipient
+            # or create a batch of historical acknowledgements.
+            result=feedback_mail.send_notification(app.config,case,notification,service.link(case))
+            service.mail.update_one({'_id':delivery['_id'],'status':'sending'}, {'$set':{
+                'status':result['status'],'provider_id':result.get('provider_id',''),'finished_at':now(),
+                'failure_reason':result.get('failure_reason',''),'http_status':result.get('http_status')}})
+            flash('Acknowledgement retry processed. Check Email updates for the result.')
+            return redirect(url_for('feedback.detail',fid=fid),303)
+        return staff_page('retry_ack',title='Retry acknowledgement',case=case,delivery=delivery,
+            response_due_display=datetime.fromisoformat(response_due(case)).strftime('%d %b %Y'))
+
     @bp.post('/planning/feedback/<fid>/reply')
     @staff
     def prepare_reply(fid):
@@ -477,7 +511,8 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 if mode == 'email':
                     result = feedback_mail.send_reply(app.config, case, claimed, service.link(case))
                     service.messages.update_one({'_id': mid, 'delivery': 'sending'}, {'$set': {'delivery': result['status'],
-                        'provider_id': result.get('provider_id', '')}})
+                        'provider_id': result.get('provider_id', ''), 'failure_reason':result.get('failure_reason',''),
+                        'http_status':result.get('http_status')}})
             flash('Response published to the private conversation.' if mode=='portal' else 'Response saved. Check the notification status below; acceptance does not confirm inbox delivery.')
             return redirect(url_for('feedback.detail', fid=fid), 303)
         return staff_page('reply', title='Review response', case=case, message=message)

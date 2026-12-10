@@ -264,3 +264,49 @@ def test_delete_cancels_interrupted_allocation_without_sending_or_creating_work(
     assert 'pending_review_assignment' not in db.feedback_cases.find_one({'_id':case['_id']})
     get(admin,path)
     assert len(sent)==1 and db.planning_records.count_documents({'feedback_review':True})==0
+
+
+@pytest.mark.parametrize('legacy',[False,True])
+def test_acknowledgement_retry_is_confirmed_idempotent_and_uses_working_mail_headers(env,monkeypatch,legacy):
+    app,db=env;admin,person,sent=configured(app,db,monkeypatch,outcome='unconfirmed')
+    _,case=submit(app,db)
+    assert sent[0].get_header('User-agent')=='East-Coast-Planning/1.0'
+    if legacy: db.feedback_mail.update_one({}, {'$unset':{'attempt_count':''}})
+    delivery=db.feedback_mail.find_one({})
+    assert delivery['failure_reason']=='timeout'
+    path='/planning/feedback/'+case['_id'];retry=path+'/retry-acknowledgement'
+    assert 'Retry acknowledgement' in get(admin,path).text
+    assert case['email'] in get(admin,retry).text
+    assert len(sent)==1  # Visiting the retry confirmation sends nothing.
+    assert post(admin,retry,{'attempt_count':delivery.get('attempt_count',1)}).status_code==400
+    assert post(admin,retry,{'attempt_count':999,'confirm':'yes'}).status_code==409
+    def provider(request,timeout):
+        sent.append(request);return ProviderResponse()
+    monkeypatch.setattr('feedback_mail.urlopen',provider)
+    assert post(admin,retry,{'attempt_count':delivery.get('attempt_count',1),'confirm':'yes','email':'attacker@example.com'}).status_code==303
+    assert len(sent)==2 and json.loads(sent[-1].data)==json.loads(sent[0].data)
+    assert sent[-1].get_header('Idempotency-key')==sent[0].get_header('Idempotency-key')
+    saved=db.feedback_mail.find_one({})
+    assert saved['status']=='accepted' and saved['attempt_count']==2 and not saved['failure_reason']
+    assert db.feedback_cases.find_one({'_id':case['_id']})['history'][-1]['action']=='Acknowledgement retry requested'
+    assert post(admin,retry,{'attempt_count':1,'confirm':'yes'},form=path).status_code==303 and len(sent)==2
+    # Revoked approval and a removed case cannot be used to retry.
+    db.users.update_one({'owner':True},{'$set':{'performance_feedback_approval':False}})
+    assert get(admin,retry).status_code==403
+    db.users.update_one({'owner':True},{'$set':{'performance_feedback_approval':True}})
+    db.feedback_cases.update_one({'_id':case['_id']},{'$set':{'deleted':True}})
+    assert get(admin,retry).status_code==404
+
+
+def test_acknowledgement_records_safe_http_diagnostics_without_provider_body(env,monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    app,db=env;admin,person,sent=configured(app,db,monkeypatch)
+    def rejected(request,timeout):
+        raise HTTPError(request.full_url,403,'private diagnostic',None,io.BytesIO(b'private provider response'))
+    monkeypatch.setattr('feedback_mail.urlopen',rejected)
+    _,case=submit(app,db)
+    record=db.feedback_mail.find_one({})
+    assert record['http_status']==403 and record['status']=='unconfirmed' and record['failure_reason']=='http_error'
+    assert 'private diagnostic' not in str(record) and 'private provider response' not in str(record)
+    assert 'HTTP 403' in get(admin,'/planning/feedback/'+case['_id']).text

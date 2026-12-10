@@ -1,4 +1,4 @@
-<p class="intro">Explore plans, risks, actions and problem statements by location or headcode.</p>
+<p class="intro">Explore plans, risks, actions and problem statements{% if 'feedback' in route_types %}, plus feedback{% endif %} by location or headcode.</p>
 <form class="scope-filters route-filters" method="get">
 {% for key,label,options in [('area','Performance Region',route_areas),('status','Status',route_statuses),('model','System Performance Model',route_models),('rag','RAG',['Green','Amber','Red','Complete','Not scored','Not applicable'])] %}
 <label class="field"><span>{{ label }}</span><select name="{{ key }}"><option value="">All {{ 'categories' if key=='model' else 'ratings' if key=='rag' else 'regions' if key=='area' else 'statuses' }}</option>{% for option in options %}<option value="{{ option }}" {% if route_filters[key]==option %}selected{% endif %}>{{ region_labels.get(option,option) if key=='area' else option }}</option>{% endfor %}</select></label>{% endfor %}
@@ -9,10 +9,11 @@
 </fieldset>
 <button class="secondary">Apply filters</button><a href="{{ url_for('planning.route_overview') }}">Clear</a>
 </form>
+{% if 'feedback' in route_types %}<p class="muted">Feedback is visible to users with Performance feedback approval. Reviewed feedback remains available under its status; deleted feedback is excluded.</p>{% endif %}
 <section class="route-map-section" aria-labelledby="rail-map-heading">
 <div class="route-map-heading"><h2 id="rail-map-heading">Rail map</h2><button class="secondary" type="button" data-fit-map>Fit visible records</button></div>
 <p class="muted" data-map-summary role="status">{{ selected_items|length }} records match the filters. Only records with known coordinates are plotted.</p>
-<div class="rail-map route-record-map" data-route-map data-records-url="{{ url_for('planning.route_records') }}" role="region" aria-label="Plans, risks, actions and problem statements on the railway"></div>
+<div class="rail-map route-record-map" data-route-map data-records-url="{{ url_for('planning.route_records') }}" role="region" aria-label="Planning records{% if 'feedback' in route_types %} and feedback{% endif %} on the railway"></div>
 <div hidden data-map-records="{{ map_records|tojson|forceescape }}"></div>
 <p class="muted">Select a numbered pin to see every record at that location. Use the button below to review records without map pins. Locations and railway lines are reference data; region boundaries are descriptive, not automatically assigned from pins. <a href="{{ url_for('static',filename='rail/SOURCES.md') }}">Map data sources</a>.</p>
 </section>

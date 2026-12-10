@@ -29,13 +29,20 @@ def deliver(config, case, subject, text, link, key):
                     '<p>Please use the feedback page to provide further details.</p>'}
     req = Request('https://api.resend.com/emails', data=json.dumps(body).encode(), method='POST',
                   headers={'Authorization': 'Bearer ' + config['RESEND_API_KEY'],
-                           'Content-Type': 'application/json', 'Idempotency-Key': 'ec-feedback/' + key})
+                           'Content-Type': 'application/json', 'Idempotency-Key': 'ec-feedback/' + key,
+                           'User-Agent': 'East-Coast-Planning/1.0'})
     try:
         with urlopen(req, timeout=5) as response:
             result = json.loads(response.read(65536))
         if isinstance(result, dict) and isinstance(result.get('id'), str) and result['id']:
             return {'status': 'accepted', 'provider_id': result['id']}
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+    except HTTPError as exc:
+        return {'status':'unconfirmed','http_status':exc.code,'failure_reason':'http_error'}
+    except TimeoutError:
+        return {'status':'unconfirmed','failure_reason':'timeout'}
+    except (URLError, OSError):
+        return {'status':'unconfirmed','failure_reason':'connection_error'}
+    except ValueError:
         pass
     # An ambiguous outcome must not be retried automatically: the provider may
     # already have accepted the message. Never store provider error bodies.

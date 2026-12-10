@@ -374,6 +374,36 @@ def register_planning(app, db, hierarchy, protected, page):
     def rail_location_search():
         return {'locations':search_locations(request.args.get('q','')), 'source_date':'2025-12-01'}
 
+    def route_feedback(ids=None, loaded=None):
+        # This is a read-only, permission-filtered projection, not a visit to a
+        # feedback case: loading the map must never send email or create work.
+        if not can_manage_feedback(): return []
+        query = {'deleted':{'$ne':True}}
+        if ids is not None:
+            ids = [rid.removeprefix('feedback-case-') for rid in ids
+                   if re.fullmatch(r'feedback-case-[a-f0-9]{32}',rid)]
+            if not ids: return []
+            query['_id'] = {'$in':ids}
+        fields = ('reference','title','status','assigned_to','ldg_area','location',
+                  'headcodes','headcode_services','headcode_operator_id',*LOCATION_FIELDS)
+        cases = list(db.feedback_cases.find(query,{key:1 for key in fields}))
+        if not cases: return []
+        owner_ids = [ObjectId(c['assigned_to']) for c in cases if ObjectId.is_valid(c.get('assigned_to',''))]
+        names = {str(p['_id']):p['name'] for p in db.users.find({'_id':{'$in':owner_ids}},{'name':1})}
+        units = loaded['units'] if loaded is not None else {u['_id']:u for u in db.org_units.find(
+            {'kind':'organisation'},{'name':1})}
+        result=[]
+        for case in cases:
+            geo=geography(feedback_geography(case))
+            result.append({'_id':'feedback-case-'+case['_id'],'feedback_id':case['_id'],
+                'kind':'feedback','title':case['title'],'reference':case['reference'],
+                'status':case['status'],'route_status':case['status'],
+                'route_owner':names.get(case.get('assigned_to'),'Unassigned'),
+                'rag':None,'system_model_name':'Not applicable',**geo,
+                'performance_region':region_names().get(geo['route_area'],geo['route_area']),
+                **decorate_services(geo,units)})
+        return result
+
     @bp.get('/planning/route-records')
     @protected
     def route_records():
@@ -394,7 +424,12 @@ def register_planning(app, db, hierarchy, protected, page):
                 'owner':(r.get('raised_by') or 'Not recorded') if r['kind']=='opportunity' else r['owner_name'],
                 'location':r['specific_location'],'region':r['performance_region'],'headcodes':r['headcodes_with_operators'],
                 'url':nav_url('planning.detail',rid=r['_id'])})
-        return {'records':items}
+        for r in route_feedback(ids,loaded):
+            items.append({'id':r['_id'],'reference':r['reference'],'title':r['title'],'kind':'feedback',
+                'status':r['route_status'],'rag':None,'explanation':'','owner':r['route_owner'],
+                'location':r['specific_location'],'region':r['performance_region'],'headcodes':r['headcodes_with_operators'],
+                'url':nav_url('feedback.detail',fid=r['feedback_id'])})
+        return {'records':sorted(items,key=lambda r:ids.index(r['id']))}
 
     @bp.get('/planning/route-overview')
     @protected
@@ -408,6 +443,9 @@ def register_planning(app, db, hierarchy, protected, page):
             item['route_owner']=(item.get('raised_by') or 'Not recorded') if item['kind']=='opportunity' else item['owner_name']
             item['route_status']=(('Complete' if item['rag']=='Complete' else 'Active') if item['kind']=='plan'
                                   else item.get('display_status',item.get('status','Open')))
+        if can_manage_feedback():
+            types['feedback']='Feedback'
+            items.extend(route_feedback(loaded=loaded))
         statuses=sorted({r['route_status'] for r in items})
         models=sorted({r['system_model_name'] for r in items})
         filters={k:request.args.get(k,'').strip()[:200] for k in ('area','type','status','model','rag','q','headcode','headcode_operator')}
@@ -418,7 +456,7 @@ def register_planning(app, db, hierarchy, protected, page):
         for r in items:
             if filters['status'] and r['route_status']!=filters['status']: continue
             if filters['model'] and r['system_model_name']!=filters['model']: continue
-            rating=(r['rag'] or 'Not scored') if r['kind']!='opportunity' else 'Not applicable'
+            rating=(r['rag'] or 'Not scored') if r['kind'] not in ('opportunity','feedback') else 'Not applicable'
             if filters['rag'] and rating!=filters['rag']: continue
             if not matches_service(r, filters['headcode'], filters['headcode_operator']): continue
             haystack=' '.join([r['title'],r.get('reference',''),r['specific_location'],r['headcodes_display']]).casefold()
