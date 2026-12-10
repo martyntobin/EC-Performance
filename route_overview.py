@@ -47,7 +47,6 @@ def headcode_register(items):
             row['records'].append(r)
             row['counts'][r['kind']]+=1
             closed=is_closed(r) or r.get('rag')=='Complete' or (r['kind']=='opportunity' and r.get('status') in ('Reject','Not progressing','Delivered'))
-            closed = closed or (r['kind']=='feedback' and r.get('status')=='Reviewed')
             row['open']+=not closed
             linked=plans.get(r.get('plan_id'))
             # A feedback case and its follow-up action are one source, not a recurrence.

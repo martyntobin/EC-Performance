@@ -90,6 +90,8 @@ def test_allocation_creates_one_linked_action_email_and_explicit_completion(env,
     action=db.planning_records.find_one({'feedback_review':True})
     assert action['source_feedback_id']==case['_id'] and action['reference'].startswith('A')
     assert action['due_date']==case['response_due_date'] and action['status']=='Open'
+    forum=db.planning_lookups.find_one({'_id':action['forum_id']})
+    assert forum['name']=='Feedback' and forum['kind']=='forum' and forum['active']
     assert action['owner_id']==str(person['_id']) and action['owner_email']==person['email']
     assert action['ldg_area']=='Scotland' and action['location_id']=='YORK'
     assert action['headcode_services']==case['headcode_services']
@@ -102,6 +104,8 @@ def test_allocation_creates_one_linked_action_email_and_explicit_completion(env,
     assert allocate(admin,saved,person).status_code==303
     assert db.planning_records.count_documents({'feedback_review':True})==1 and len(sent)==2
     assert action['reference'] in get(admin,'/planning/action').text
+    filtered=get(admin,'/planning/action?forum_id='+forum['_id']).text
+    assert action['reference'] in filtered and 'Feedback' in filtered
     assert get(admin,'/planning/record/'+action['_id']).status_code==200
     assert 'Complete review action' in get(admin,'/planning/feedback/'+case['_id']).text
     path='/planning/record/'+action['_id']+'/close'

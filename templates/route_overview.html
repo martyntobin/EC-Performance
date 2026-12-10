@@ -9,7 +9,7 @@
 </fieldset>
 <button class="secondary">Apply filters</button><a href="{{ url_for('planning.route_overview') }}">Clear</a>
 </form>
-{% if 'feedback' in route_types %}<p class="muted">Feedback is visible to users with Performance feedback approval. Reviewed feedback remains available under its status; deleted feedback is excluded.</p>{% endif %}
+{% if 'feedback' in route_types %}<p class="muted">Feedback is visible to users with Performance feedback approval. Reviewed and Closed feedback remain available under their statuses; deleted feedback is excluded.</p>{% endif %}
 <section class="route-map-section" aria-labelledby="rail-map-heading">
 <div class="route-map-heading"><h2 id="rail-map-heading">Rail map</h2><button class="secondary" type="button" data-fit-map>Fit visible records</button></div>
 <p class="muted" data-map-summary role="status">{{ selected_items|length }} records match the filters. Only records with known coordinates are plotted.</p>

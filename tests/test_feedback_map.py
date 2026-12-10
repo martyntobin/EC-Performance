@@ -114,6 +114,8 @@ def test_feedback_and_its_review_action_do_not_inflate_headcode_recurrences():
     assert row['counts']['feedback']==1 and row['counts']['action']==1
     assert row['independent_records']==1
     feedback['status']='Reviewed'
+    assert headcode_register([feedback])[0]['open']==1
+    feedback['status']='Closed'
     assert headcode_register([feedback])[0]['open']==0
 
 

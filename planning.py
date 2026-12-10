@@ -34,6 +34,7 @@ from milestone_schedule import baseline, schedule_report, plan_completion, FIELD
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
 from feedback import can_manage as can_manage_feedback, CONVERSIONS, feedback_geography, submitter_name, response_due
+from feedback_forum import ensure_feedback_forum, backfill_feedback_forum
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
@@ -131,6 +132,7 @@ def register_planning(app, db, hierarchy, protected, page):
     for key, value in EMAIL_DEFAULTS.items():
         settings.update_one({'_id': 'email-' + key}, {'$setOnInsert': {**value, 'revision': 1, 'history': []}}, upsert=True)
     settings.update_one({'_id':'performance-regions'}, {'$setOnInsert':{'values':DEFAULT_REGIONS,'revision':1,'history':[]}}, upsert=True)
+    backfill_feedback_forum(db)
 
     def editor(handler):
         @wraps(handler)
@@ -738,6 +740,9 @@ def register_planning(app, db, hierarchy, protected, page):
                 if value['forum_id'] and not lookups.find_one({'_id': value['forum_id'], 'kind': 'forum', 'active': True}):
                     raise ValueError('Select an active forum.')
                 value['status'] = form.get('status', 'Open')
+                if old and old.get('source_feedback_id') and not is_closed(value) and db.feedback_cases.find_one(
+                        {'_id': old['source_feedback_id'], 'status': 'Closed', 'deleted': {'$ne': True}}):
+                    raise ValueError('Reopen the linked feedback before reopening this action.')
             elif kind == 'opportunity':
                 value['priority'] = form.get('priority', 'Medium')
                 value['status'] = form.get('status', 'New')
@@ -772,6 +777,7 @@ def register_planning(app, db, hierarchy, protected, page):
             'description':'Review feedback '+case['reference']+'. Record the outcome in Feedback and respond if requested. '
                           'Complete this action with a comment when the review is finished.',
             'owner_id':str(person['_id']), 'due_date':response_due(case), 'status':'Open',
+            'forum_id':ensure_feedback_forum(db)['_id'],
             'headcode_rows_present':'1'})
         form.setlist('service_headcode',[r['headcode'] for r in geography_values['headcode_services']])
         form.setlist('service_operator_id',[r['operator_id'] for r in geography_values['headcode_services']])
@@ -782,7 +788,10 @@ def register_planning(app, db, hierarchy, protected, page):
     def sync_feedback_review(case):
         pending = case['pending_review_assignment']
         rid = 'feedback-review-'+case['_id']
-        value = pending['values']
+        value = dict(pending['values']) if pending['values'] else None
+        # Pending assignments from an earlier release also receive the default forum.
+        if value and not value.get('forum_id'):
+            value['forum_id'] = ensure_feedback_forum(db)['_id']
         audit = {'at':pending['at'], 'by':pending['by'], 'name':pending['name'],
                  'action':'Feedback review allocated', 'message':'Source: '+case['reference']}
         existing = records.find_one({'_id':rid})
@@ -812,6 +821,7 @@ def register_planning(app, db, hierarchy, protected, page):
         patch = {'$unset':{'pending_review_assignment':''}}
         if existing:
             patch['$addToSet']={'linked_ids':rid}
+            app.extensions['feedback'].reopen_for_action(existing)
         db.feedback_cases.update_one({'_id':case['_id'],'pending_review_assignment.id':pending['id']},patch)
 
     app.extensions['feedback'].prepare_review_action = prepare_feedback_review
@@ -876,6 +886,9 @@ def register_planning(app, db, hierarchy, protected, page):
         if existing:
             if request.method == 'POST': feedback.record_link(case, existing)
             return redirect(nav_url('planning.detail', rid=rid), 303)
+        if case['status'] == 'Closed':
+            flash('Reopen this feedback before creating follow-up work.')
+            return redirect(url_for('feedback.detail', fid=fid), 303)
         error = None
         values = {**(hierarchy.profile(g.user) or {}), 'title': case['title'],
                   'description': case['body'], 'problem': case['body'],
@@ -1037,6 +1050,7 @@ def register_planning(app, db, hierarchy, protected, page):
                     pushes['comments'] = {'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': comment}
                 if not records.update_one({'_id': rid, 'revision': revision, 'archived': False, 'conversion_pending': {'$exists':False}}, {'$set': {**value, 'updated': stamp()}, '$inc': {'revision': 1}, '$push': pushes}).matched_count:
                     abort(409)
+                app.extensions['feedback'].reopen_for_action({**old, **value})
                 # Linked records retain their own audit trail when plan classification changes.
                 if old['kind'] == 'plan' and any(k in after for k in ('org_id', 'function_id', 'subfunction_id')):
                     membership = {k: value[k] for k in ('org_id','org','function_id','function','subfunction_id','subfunction')}

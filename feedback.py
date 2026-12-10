@@ -25,9 +25,10 @@ from headcodes import (compatibility_fields, decorate_services, form_rows,
 from performance_regions import region_labels
 from problem_statements import LDG_AREAS
 from rail_locations import LOCATION_FIELDS, location_payload, search_locations
+from scoring import CLOSED_STATUSES, is_closed
 import feedback_mail
 
-STATUSES = ('Received', 'Acknowledged', 'Reviewed', 'Awaiting further details')
+STATUSES = ('Received', 'Acknowledged', 'Reviewed', 'Awaiting further details', 'Closed')
 CONVERSIONS = {'action': 'Action', 'risk': 'Risk', 'opportunity': 'Problem statement'}
 PUBLIC_ENDPOINTS = {'feedback.submit', 'feedback.track', 'feedback.unlock', 'feedback.leave',
                     'feedback.rail_location_search'}
@@ -146,6 +147,21 @@ class Feedback:
             {'reference': 1, 'kind': 1, 'title': 1, 'status': 1, 'owner_id': 1,
              'owner_email': 1, 'due_date': 1, 'archived': 1, 'feedback_review':1}).sort('created', 1))
 
+    def outstanding_actions(self, fid):
+        # Archiving does not complete an action; it must still block closure.
+        return list(self.db.planning_records.find(
+            {'source_feedback_id': fid, 'kind': 'action', 'status': {'$nin': list(CLOSED_STATUSES)}},
+            {'reference': 1, 'title': 1}).sort('created', 1))
+
+    def reopen_for_action(self, record):
+        """Keep a concurrent action creation/reopening from leaving closed feedback with open work."""
+        if record.get('kind') != 'action' or is_closed(record) or not record.get('source_feedback_id'):
+            return
+        self.cases.update_one({'_id': record['source_feedback_id'], 'status': 'Closed', 'deleted': {'$ne': True}},
+            {'$set': {'status': 'Acknowledged', 'updated': now()}, '$inc': {'revision': 1},
+             '$push': {'history': self.event('Feedback reopened',
+                'An outstanding linked action requires follow-up: '+record.get('reference', record['_id']))}})
+
     def record_link(self, case, record):
         # Deterministic event identity makes repairing a partial conversion safe.
         self.cases.update_one({'_id': case['_id'], 'linked_ids': {'$ne': record['_id']}},
@@ -155,6 +171,7 @@ class Feedback:
         self.cases.update_one({'_id': case['_id'], 'status': 'Received'},
             {'$set': {'status': 'Acknowledged', 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event('Status changed', 'Received → Acknowledged; follow-up work assigned.')}})
+        self.reopen_for_action(record)
 
 
 def register_feedback(app, db, protected, page, visitor_limit, throttle):
@@ -378,6 +395,13 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     if len(note)>2000: raise ValueError('Keep the review note within 2,000 characters.')
                     if status == 'Reviewed' and case['status'] != status and not note:
                         raise ValueError('Add a review outcome before marking this feedback Reviewed.')
+                    if status == 'Closed':
+                        outstanding = service.outstanding_actions(fid)
+                        if outstanding:
+                            refs = ', '.join(r.get('reference') or r['title'] for r in outstanding)
+                            raise ValueError('Complete the outstanding linked actions before closing this feedback: '+refs+'.')
+                        if person and assignee != case.get('assigned_to','') and not db.planning_records.find_one({'_id':'feedback-review-'+fid}):
+                            raise ValueError('Allocating this owner creates an outstanding review action. Save the allocation and complete the action before closing feedback.')
                     detail = f"{case['status']} → {status}. Manager: {person['name'] if person else 'Unassigned'}. {note}"
                     previous_area = case.get('ldg_area', '')
                     if area != previous_area:
@@ -417,6 +441,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         return staff_page('detail', title=case['reference'], case=case, managers=managers,
              messages=list(service.messages.find({'feedback_id': fid}).sort('created', 1)),
              linked=linked, linked_kinds={r['kind'] for r in linked if not r.get('feedback_review')}, names=names,
+             outstanding_actions=service.outstanding_actions(fid),
              draft_id=uuid.uuid4().hex, response_due_date=response_due(case),
              response_due_display=datetime.fromisoformat(response_due(case)).strftime('%d %b %Y'),
              notifications=list(service.mail.find({'feedback_id':fid}).sort('created',1)), error=error), (400 if error else 200)
