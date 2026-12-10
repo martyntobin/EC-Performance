@@ -1,12 +1,12 @@
 {% set mode=values.get('location_mode') or ('manual' if values.get('location_detail') else '') %}
 {% set selected_label=(values.get('location_detail','') ~ ' · ' ~ values.get('location_id','')) if values.get('location_id') else '' %}
-<div class="location-picker" data-location-picker data-search-url="{{ url_for('planning.rail_location_search') }}">
+<div class="location-picker" data-location-picker data-search-url="{{ location_search_url|default(url_for('planning.rail_location_search')) }}">
 <input type="hidden" name="location_mode" value="{{ mode }}" data-location-mode>
 <input type="hidden" name="location_id" value="{{ values.get('location_id','') }}" data-location-id>
 <div data-catalogue-fields {% if mode=='manual' %}hidden{% endif %}>
 <label class="field"><span>Search rail locations</span><input type="search" name="location_search" data-location-search list="rail-location-results" maxlength="320" autocomplete="off" placeholder="Type a location name, TIPLOC or CRS code" value="{{ values.get('location_search',selected_label) }}" aria-describedby="rail-location-help"></label>
 <datalist id="rail-location-results" data-location-results>{% if values.get('location_id') %}<option value="{{ selected_label }}" data-id="{{ values.location_id }}" data-name="{{ values.location_detail }}" data-lat="{{ values.get('location_latitude','') }}" data-lon="{{ values.get('location_longitude','') }}"></option>{% endif %}</datalist>
-<p class="muted" id="rail-location-help" data-location-search-status role="status">Search the GB rail directory and select a matching location. Leave blank to use a linked location or remain unassigned.</p>
+<p class="muted" id="rail-location-help" data-location-search-status role="status">{{ location_help_text|default('Search the GB rail directory and select a matching location. Leave blank to use a linked location or remain unassigned.') }}</p>
 </div>
 <button type="button" class="location-manual-toggle" data-location-manual-toggle aria-controls="manual-location-fields" aria-expanded="{{ 'true' if mode=='manual' else 'false' }}">{{ 'Use rail-location search' if mode=='manual' else 'Add a manual location / map pin' }}</button>
 <div id="manual-location-fields" data-manual-fields {% if mode!='manual' %}hidden{% endif %}>

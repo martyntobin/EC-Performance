@@ -19,11 +19,17 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from assignments import normalise_email
+from headcodes import (compatibility_fields, decorate_services, form_rows,
+                      operator_metadata, service_payload, stored_services)
+from performance_regions import region_labels
+from problem_statements import LDG_AREAS
+from rail_locations import LOCATION_FIELDS, location_payload, search_locations
 import feedback_mail
 
 STATUSES = ('Received', 'Acknowledged', 'Reviewed', 'Awaiting further details')
 CONVERSIONS = {'action': 'Action', 'risk': 'Risk', 'opportunity': 'Problem statement'}
-PUBLIC_ENDPOINTS = {'feedback.submit', 'feedback.track', 'feedback.unlock', 'feedback.leave'}
+PUBLIC_ENDPOINTS = {'feedback.submit', 'feedback.track', 'feedback.unlock', 'feedback.leave',
+                    'feedback.rail_location_search'}
 
 
 def now():
@@ -46,6 +52,19 @@ def required(form, key, label, maximum):
     if not value or len(value) > maximum:
         raise ValueError(f'{label} is required and must be no longer than {maximum:,} characters.')
     return value
+
+
+def feedback_geography(case):
+    """Use planning fields; retain earlier free-text feedback without inventing a pin."""
+    values = {key: case[key] for key in LOCATION_FIELDS if key in case}
+    if not values and case.get('location'):
+        values = {'location_detail': case['location'], 'location_mode': 'manual'}
+    return {**values, 'ldg_area': case.get('ldg_area', ''),
+            **compatibility_fields(stored_services(case))}
+
+
+def submitter_name(case):
+    return case.get('name') or ('Name not provided' if case.get('email') else 'Anonymous submitter')
 
 
 class Feedback:
@@ -120,15 +139,43 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         return checked
 
     def staff_page(screen, **kwargs):
+        if kwargs.get('case'):
+            kwargs.update(geography_context(kwargs['case']))
         return page('feedback', title=kwargs.pop('title', 'Feedback'), feedback_screen=screen,
                     statuses=STATUSES, conversion_types=CONVERSIONS,
-                    email_ready=feedback_mail.ready(app.config), **kwargs)
+                    email_ready=feedback_mail.ready(app.config) and bool(kwargs.get('case', {}).get('email')),
+                    submitter_name=submitter_name, **kwargs)
 
     def public_page(screen, **kwargs):
+        if screen == 'form':
+            kwargs.update(values=request.form, ldg_areas=LDG_AREAS, region_labels=region_labels(db),
+                headcode_form_rows=form_rows,
+                headcode_operators=[operator_metadata(u) for u in db.org_units.find(
+                    {'kind': 'organisation', 'active': True}, {'name': 1, 'active': 1}).sort('name', 1)],
+                location_search_url=url_for('feedback.rail_location_search'),
+                location_help_text='Search the GB rail directory and select a location, or add a manual location / map pin. Leave blank if it does not apply.',
+                region_empty_label='Select a region (optional)',
+                headcode_help_text='Add one headcode and its train operator per row. Selected operators show their TOC code. Leave blank if it does not apply.')
+        elif kwargs.get('case'):
+            kwargs.update(geography_context(kwargs['case']))
         response = app.make_response(render_template('feedback_public.html', screen=screen, **kwargs))
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Robots-Tag'] = 'noindex, nofollow'
         return response
+
+    def geography_context(case):
+        values = feedback_geography(case)
+        units = {u['_id']: u for u in db.org_units.find({'kind': 'organisation'}, {'name': 1})}
+        return {'feedback_location': {**values, **decorate_services(values, units)},
+                'feedback_regions': region_labels(db)}
+
+    @bp.get('/feedback/rail-locations')
+    def rail_location_search():
+        if not app.config.get('FEEDBACK_PUBLIC_ENABLED'):
+            abort(404)
+        visitor_limit('feedback-location-search', 600)
+        # Only the public reference catalogue; never planning records or user data.
+        return {'locations': search_locations(request.args.get('q', '')), 'source_date': '2025-12-01'}
 
     @bp.route('/feedback', methods=['GET', 'POST'])
     def submit():
@@ -144,15 +191,36 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             if request.form.get('submission') != token:
                 abort(400)
             try:
-                email = normalise_email(required(request.form, 'email', 'Email address', 254))
-                data = {'name': required(request.form, 'name', 'Your name', 120), 'email': email,
+                response_requested = request.form.get('response_requested') == 'yes'
+                name = request.form.get('name', '').strip()
+                email = request.form.get('email', '').strip()
+                if response_requested:
+                    name = required(request.form, 'name', 'Your name', 120)
+                    email = required(request.form, 'email', 'Email address', 254)
+                if len(name) > 120:
+                    raise ValueError('Keep your name within 120 characters.')
+                if len(email) > 254:
+                    raise ValueError('Keep your email address within 254 characters.')
+                if email:
+                    email = normalise_email(email)
+                data = {'name': name, 'email': email, 'response_requested': response_requested,
                         'title': required(request.form, 'title', 'Subject', 200),
                         'body': required(request.form, 'body', 'Feedback', 5000),
-                        'organisation': request.form.get('organisation', '').strip()[:150],
-                        'location': request.form.get('location', '').strip()[:200]}
+                        'organisation': request.form.get('organisation', '').strip()[:150]}
+                location_form = request.form.copy()
+                if 'location_mode' not in location_form and location_form.get('location'):
+                    # A form opened before this release can still be submitted.
+                    location_form['location_mode'] = 'manual'
+                    location_form['location_detail'] = location_form['location']
+                area = request.form.get('ldg_area', '')
+                if area and area not in LDG_AREAS:
+                    raise ValueError('Choose a valid Performance Region.')
+                data.update(ldg_area=area, **location_payload(location_form),
+                            **service_payload(request.form, {}, db.org_units))
                 existing = service.cases.find_one({'_id': token})
                 if not existing:
-                    throttle('feedback-address', email, 5, window=3600)
+                    if email:
+                        throttle('feedback-address', email, 5, window=3600)
                     number = db.planning_counters.find_one_and_update({'_id': 'feedback-reference'},
                         {'$inc': {'value': 1}}, upsert=True, return_document=ReturnDocument.AFTER)['value']
                     case = {'_id': token, 'reference': f'F{number:04d}', **data, 'status': 'Received',
@@ -298,7 +366,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             if request.form.get('confirm') != 'yes': abort(400)
             mode = request.form.get('mode')
             if mode not in ('email', 'portal'): abort(400)
-            if mode == 'email' and not feedback_mail.ready(app.config): abort(409)
+            if mode == 'email' and (not feedback_mail.ready(app.config) or not case.get('email')): abort(409)
             # Do not silently retry ambiguous provider requests: no duplicate notifications.
             claimed = service.messages.find_one_and_update({'_id': mid, 'delivery': 'draft'},
                 {'$set': {'delivery': 'sending' if mode=='email' else 'published', 'visibility': 'public',

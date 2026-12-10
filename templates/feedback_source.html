@@ -1,6 +1,6 @@
 <aside class="source-summary">
   <p>From <a href="{{ url_for('feedback.detail',fid=source_feedback._id) }}">{{ source_feedback.reference }} · {{ source_feedback.title }}</a>.</p>
-  <p class="muted">Submitted by {{ source_feedback.name }}{% if source_feedback.organisation %} · {{ source_feedback.organisation }}{% endif %}{% if source_feedback.location %} · {{ source_feedback.location }}{% endif %}</p>
+  <p class="muted">Submitted by {{ source_feedback.name or ('Name not provided' if source_feedback.email else 'Anonymous submitter') }}{% if source_feedback.organisation %} · {{ source_feedback.organisation }}{% endif %}{% if source_feedback.get('location_detail') or source_feedback.get('location') %} · {{ source_feedback.get('location_detail') or source_feedback.get('location') }}{% endif %}</p>
   <p class="muted">Check the copied details before saving. The new record is visible to approved planning users; the submitter’s contact details and private conversation stay in Feedback. Add the assessment and ownership needed for this record.</p>
   {% if kind=='action' %}<p>An owner and due date are required. Creating the action acknowledges the feedback; mark it Reviewed after the review is complete.</p>{% endif %}
 </aside>

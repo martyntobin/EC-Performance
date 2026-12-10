@@ -18,6 +18,6 @@
   <div data-service-rows>{% for row in headcode_form_rows(values) %}{{ service_row(row) }}{% endfor %}</div>
   <template data-service-template>{{ service_row({}) }}</template>
   <button type="button" class="secondary add-headcode" data-add-service hidden>+ Add headcode</button>
-  <p class="muted">Add one headcode and its train operator per row. Selected operators show their TOC code. Leave all rows blank to inherit the linked plan or problem statement’s headcodes.</p>
+  <p class="muted">{{ headcode_help_text|default('Add one headcode and its train operator per row. Selected operators show their TOC code. Leave all rows blank to inherit the linked plan or problem statement’s headcodes.') }}</p>
   <span class="sr-only" data-service-announcement role="status" aria-live="polite"></span>
 </div>

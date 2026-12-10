@@ -7,8 +7,16 @@ from bson import ObjectId
 from test_accounts import env, owner as setup_owner, request_member, issue, activate, get, post, BASE
 from test_planning import MEMBERSHIP
 from feedback import now
+from rail_locations import catalogue, LOCATION_FIELDS
+from test_headcode_services import rows, PAIRS
 
 PUBLIC = 'https://feedback.test'
+LOCATION_FORMS = [
+    {'location_mode':'catalogue', 'location_id':'YORK', 'location_detail':'Forged name',
+     'location_latitude':'0', 'location_longitude':'0'},
+    {'location_mode':'manual', 'location_detail':'Junction north of York',
+     'location_latitude':'54.02', 'location_longitude':'-1.1'},
+]
 
 def owner(app):
     client = setup_owner(app)
@@ -34,7 +42,8 @@ def submit(app, db, **data):
     page = public_get(c)
     token = re.search(rb'name="submission" value="([^"]+)"', page.data)[1].decode()
     response = public_post(c, '/feedback', {'submission':token,'name':'Test Submitter',
-        'email':'submitter@example.com','title':'Recurring late departure','body':'Fixture evidence', **data})
+        'email':'submitter@example.com','response_requested':'yes',
+        'title':'Recurring late departure','body':'Fixture evidence', **data})
     assert response.status_code == 303, response.data.decode()
     return c, db.feedback_cases.find_one({'_id': token})
 
@@ -60,6 +69,54 @@ def test_public_submission_private_conversation_and_host_isolation(env, monkeypa
     assert send.call_count==0
 
 
+def test_anonymous_submission_private_link_and_follow_up_work(env,monkeypatch):
+    app,db=env; admin=owner(app)
+    send=Mock(side_effect=AssertionError('No emails'))
+    monkeypatch.setattr('feedback_mail.send_reply',send)
+    client,case=submit(app,db,name='',email='',response_requested='')
+    assert case['name']==case['email']=='' and case['response_requested'] is False
+    assert public_get(client,'/feedback/track').status_code==200
+    path='/planning/feedback/'+case['_id']
+    assert 'Anonymous submitter' in get(admin,path).text
+    assert 'Response not requested' in get(admin,path).text
+    assert 'Anonymous submitter' in get(admin,'/planning/feedback').text
+    assert 'value="Anonymous submitter"' in get(admin,path+'/create/opportunity').text
+    page=get(admin,path);mid=re.search(rb'name="draft_id" value="([^"]+)"',page.data)[1].decode()
+    draft=post(admin,path+'/reply',{'draft_id':mid,'body':'Reviewed in the portal.'},form=path).location
+    app.config.update(MAIL_FEEDBACK_ENABLED=True,RESEND_API_KEY='fixture',MAIL_FROM='portal@example.com')
+    assert 'value="email"' not in get(admin,draft).text
+    assert post(admin,draft,{'mode':'email','confirm':'yes'}).status_code==409
+    assert post(admin,draft,{'mode':'portal','confirm':'yes'}).status_code==303
+    assert 'Reviewed in the portal.' in public_get(client,'/feedback/track').text
+    assert send.call_count==0
+
+
+@pytest.mark.parametrize('name,email,requested,valid',[
+    ('','','',True), ('Named submitter','','',True), ('','optional@example.com','',True),
+    ('','','yes',False), ('Named submitter','','yes',False), ('','reply@example.com','yes',False),
+    ('Named submitter','reply@example.com','yes',True), ('','invalid-email','',False),
+    ('N'*121,'','',False),
+])
+def test_contact_details_are_required_only_when_response_requested(env,name,email,requested,valid):
+    app,db=env
+    app.config.update(FEEDBACK_PUBLIC_ENABLED=True,FEEDBACK_BASE_URL=PUBLIC)
+    client=app.test_client();page=public_get(client)
+    assert re.search(rb'name="name"[^>]+required',page.data) is None
+    assert re.search(rb'name="email"[^>]+required',page.data) is None
+    token=re.search(rb'name="submission" value="([^"]+)"',page.data)[1].decode()
+    response=public_post(client,'/feedback',{'submission':token,'name':name,'email':email,
+        'response_requested':requested,'title':'Optional contact details','body':'Fixture submission'})
+    assert response.status_code==(303 if valid else 400)
+    assert db.feedback_cases.count_documents({})==(1 if valid else 0)
+    if valid:
+        saved=db.feedback_cases.find_one({})
+        assert saved['response_requested']==(requested=='yes')
+    elif requested=='yes':
+        assert 'data-response-requested aria-describedby="response-help" checked' in response.text
+        assert re.search(rb'name="name"[^>]+required',response.data)
+        assert re.search(rb'name="email"[^>]+required',response.data)
+
+
 def test_duplicate_submission_validation_and_rate_limits(env):
     app, db=env
     c,case=submit(app,db)
@@ -75,6 +132,88 @@ def test_duplicate_submission_validation_and_rate_limits(env):
     token=re.search(rb'name="submission" value="([^"]+)"',page.data)[1].decode()
     result=public_post(another,'/feedback',{'submission':token,'name':'Spam','email':'submitter@example.com','title':'Spam','body':'Spam'})
     assert result.status_code==429
+
+
+def test_public_rail_catalogue_matches_portal_without_exposing_records(env):
+    app,db=env; admin=owner(app)
+    app.config.update(FEEDBACK_PUBLIC_ENABLED=True, FEEDBACK_BASE_URL=PUBLIC)
+    client=app.test_client()
+    db.planning_records.insert_one({'_id':'private-plan','title':'York confidential investigation'})
+    response=public_get(client,'/feedback/rail-locations?q=York')
+    assert response.status_code==200
+    assert response.json==get(admin,'/planning/rail-locations?q=York').json
+    assert b'confidential' not in response.data
+    assert response.headers['Referrer-Policy']=='no-referrer'
+    assert public_get(client,'/planning/rail-locations?q=York').status_code==404
+    page=public_get(client).text
+    assert 'data-search-url="/feedback/rail-locations"' in page
+    assert 'London North Eastern Railway (LNER)' in page
+    assert 'data-headcode-editor' in page and 'rail_maps.js' in page
+    app.config['FEEDBACK_PUBLIC_ENABLED']=False
+    assert public_get(client,'/feedback/rail-locations?q=York').status_code==404
+
+
+@pytest.mark.parametrize('location', LOCATION_FORMS, ids=['catalogue', 'manual-pin'])
+def test_feedback_uses_trusted_location_and_mixed_operator_pairs(env,location):
+    app,db=env; admin=owner(app)
+    client,case=submit(app,db,**location,ldg_area='Scotland',
+                       **rows(('1s11','org-lner'),*PAIRS))
+    assert [(r['headcode'],r['operator_id']) for r in case['headcode_services']]==PAIRS
+    assert case['headcode_operator_id']==''
+    assert case['headcodes']==['1S11','1V50']
+    if location['location_mode']=='catalogue':
+        assert case['location_detail']=='York'
+        assert case['location_latitude']==catalogue()['YORK']['lat']
+        assert case['location_longitude']==catalogue()['YORK']['lon']
+    else:
+        assert case['location_latitude']==54.02 and case['location_longitude']==-1.1
+    for response in [public_get(client,'/feedback/track'),get(admin,'/planning/feedback/'+case['_id'])]:
+        assert case['location_detail'] in response.text
+        assert 'Scotland (' in response.text
+        assert '1S11 · ' in response.text and '1V50 · ' in response.text
+        assert 'title="London North Eastern Railway (LNER)"' in response.text
+        assert 'title="CrossCountry"' in response.text
+
+
+@pytest.mark.parametrize('invalid',[
+    {'location_mode':'catalogue','location_id':'nonexistent'},
+    {'location_mode':'manual','location_detail':'York','location_latitude':'NaN','location_longitude':'-1'},
+    {'location_mode':'manual','location_detail':'York','location_latitude':'48','location_longitude':'-1'},
+    {'ldg_area':'invented-region'},
+    rows(('BAD','org-lner')),
+    rows(('1S11','unknown-operator')),
+    rows(*[('1S11','org-lner')]*31),
+])
+def test_invalid_feedback_geography_rejects_without_losing_other_fields(env,invalid):
+    app,db=env
+    app.config.update(FEEDBACK_PUBLIC_ENABLED=True,FEEDBACK_BASE_URL=PUBLIC)
+    client=app.test_client(); page=public_get(client)
+    token=re.search(rb'name="submission" value="([^"]+)"',page.data)[1].decode()
+    response=public_post(client,'/feedback',{'submission':token,'name':'Test Submitter',
+        'email':'submitter@example.com','title':'Keep this title','body':'Keep this feedback',
+        **rows(*PAIRS), **invalid})
+    assert response.status_code==400
+    assert db.feedback_cases.count_documents({})==0
+    assert 'Keep this title' in response.text and 'Keep this feedback' in response.text
+    if 'service_headcode' not in invalid:
+        assert response.text.count('value="1S11"')==2
+        assert response.text.count('value="org-crosscountry" data-toc-code="XC" selected')==2
+
+
+def test_earlier_feedback_locations_remain_visible_and_convertible(env):
+    app,db=env; admin=owner(app)
+    client,case=submit(app,db,location='Earlier free-text location')
+    assert case['location_detail']=='Earlier free-text location'
+    assert case['location_mode']=='manual' and case['location_latitude'] is None
+    # Cases saved before structured locations existed need no destructive migration.
+    db.feedback_cases.update_one({'_id':case['_id']}, {'$set':{'location':'Earlier free-text location'},
+        '$unset':{key:'' for key in LOCATION_FIELDS}})
+    assert 'Earlier free-text location' in public_get(client,'/feedback/track').text
+    path='/planning/feedback/'+case['_id']+'/create/action'
+    page=get(admin,path)
+    assert 'value="Earlier free-text location"' in page.text
+    assert 'name="location_mode" value="manual"' in page.text
+    assert 'Map pin recorded' not in get(admin,'/planning/feedback/'+case['_id']).text
 
 
 def test_permission_grants_immediate_revocation_and_direct_routes(env):
@@ -133,11 +272,19 @@ def test_status_notes_private_link_revocation_and_new_details(env):
 
 
 @pytest.mark.parametrize('kind',['action','risk','opportunity'])
-def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,kind,monkeypatch):
-    app,db=env; admin=owner(app); _,case=submit(app,db)
+@pytest.mark.parametrize('location', LOCATION_FORMS, ids=['catalogue', 'manual-pin'])
+def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,kind,location,monkeypatch):
+    app,db=env; admin=owner(app)
+    _,case=submit(app,db,**location,ldg_area='Scotland',**rows(*PAIRS))
     monkeypatch.setattr(app.extensions['assignments'],'send',Mock(side_effect=AssertionError('No assignment emails')))
     path='/planning/feedback/'+case['_id']+'/create/'+kind
-    data={**MEMBERSHIP,'source_revision':case['revision'],'title':case['title'],'description':case['body'],'status':'Open'}
+    form=get(admin,path).text
+    assert f'name="location_mode" value="{case["location_mode"]}"' in form
+    assert f'value="{case["location_detail"]}"' in form
+    assert form.count('value="1S11"')==2
+    assert form.count('value="org-crosscountry" data-toc-code="XC" selected')==2
+    data={**MEMBERSHIP,'source_revision':case['revision'],'title':case['title'],'description':case['body'],'status':'Open',
+          **{key:case[key] for key in LOCATION_FIELDS}, **rows(*PAIRS), 'ldg_area':case['ldg_area']}
     if kind=='action':
         data.update(due_date='2027-01-10')
         assert post(admin,path,data).status_code==400
@@ -145,13 +292,16 @@ def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,k
     elif kind=='risk':
         data.update(from_date='2026-12-10',to_date='2027-03-31',inherent_impact=4,inherent_likelihood=4,residual_impact=2,residual_likelihood=2)
     else:
-        data.update(problem=case['body'],raised_by=case['name'],date_raised='2026-12-10',wsm_area='Recovery',ldg_area='Whole Route',source_organisation='Network Rail',effort_score=3,
+        data.update(problem=case['body'],raised_by=case['name'],date_raised='2026-12-10',wsm_area='Recovery',source_organisation='Network Rail',effort_score=3,
                     right_time_impact='High',t3_impact='High',cancellations_impact='Medium',customer_impact='Low',reputation_impact='Low')
     response=post(admin,path,data)
     assert response.status_code==303,response.data.decode()
     record=db.planning_records.find_one({'source_feedback_id':case['_id']})
     assert record['source_feedback_reference']==case['reference']
     assert record['history'][0]['action']=='Created from feedback'
+    for key in (*LOCATION_FIELDS, 'ldg_area', 'headcode_services'):
+        assert record[key]==case[key], key
+        assert record['history'][0]['after'][key]==case[key], key
     case=db.feedback_cases.find_one({'_id':case['_id']})
     assert case['status']=='Acknowledged' and case['linked_ids']==[record['_id']]
     assert get(admin,'/planning/record/'+record['_id']).status_code==200

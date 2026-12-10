@@ -32,7 +32,7 @@ from subscription_reports import SYSTEMS as SUBSCRIPTION_SYSTEMS, workbook as su
 from milestone_schedule import baseline, schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
-from feedback import can_manage as can_manage_feedback, CONVERSIONS
+from feedback import can_manage as can_manage_feedback, CONVERSIONS, feedback_geography, submitter_name
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
@@ -784,9 +784,8 @@ def register_planning(app, db, hierarchy, protected, page):
         error = None
         values = {**(hierarchy.profile(g.user) or {}), 'title': case['title'],
                   'description': case['body'], 'problem': case['body'],
-                  'raised_by': case['name'], 'date_raised': case['created'].date().isoformat(),
-                  'location_detail': case.get('location', ''),
-                  'location_mode': 'manual' if case.get('location') else '', 'status': 'Open'}
+                  'raised_by': submitter_name(case), 'date_raised': case['created'].date().isoformat(),
+                  **feedback_geography(case), 'status': 'Open'}
         if request.method == 'POST':
             values = request.form
             try:

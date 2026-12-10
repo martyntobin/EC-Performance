@@ -121,6 +121,7 @@
   pickers.forEach(picker=>{
     const mode=picker.querySelector('[data-location-mode]'),search=picker.querySelector('[data-location-search]'),results=picker.querySelector('[data-location-results]');
     const status=picker.querySelector('[data-location-search-status]'),panel=picker.querySelector('[data-location-map-panel]');
+    const emptySearchHelp=status.textContent;
     const locationId=picker.querySelector('[data-location-id]'),manualToggle=picker.querySelector('[data-location-manual-toggle]');
     const choices=new Map([...results.options].map(o=>[o.value,{id:o.dataset.id,name:o.dataset.name,lat:Number(o.dataset.lat),lon:Number(o.dataset.lon)}]));
     const lat=picker.querySelector('[name=location_latitude]'),lon=picker.querySelector('[name=location_longitude]'),name=picker.querySelector('[name=location_detail]');
@@ -179,7 +180,7 @@
       const query=search.value.trim();
       locationId.value='';name.value='';lat.value='';lon.value='';mode.value=query?'catalogue':'';
       refresh();paintPin();
-      if(query.length<2){results.replaceChildren();status.textContent=query?'Type at least two characters to search.':'Leave blank to use a linked location or remain unassigned.';return;}
+      if(query.length<2){results.replaceChildren();status.textContent=query?'Type at least two characters to search.':emptySearchHelp;return;}
       timer=setTimeout(async()=>{
         controller=new AbortController();status.textContent='Searching rail locations…';
         try {

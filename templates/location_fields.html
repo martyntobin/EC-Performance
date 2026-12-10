@@ -1,5 +1,5 @@
 <fieldset class="location-fields"><legend>Location and services</legend>
-<label class="field"><span>Performance Region</span><select name="ldg_area"><option value="">Use linked / source region, or leave unassigned</option>{% for area in ldg_areas %}<option value="{{ area }}" {% if values.get('ldg_area')==area %}selected{% endif %}>{{ region_labels.get(area,area) }}</option>{% endfor %}</select></label>
+<label class="field"><span>Performance Region</span><select name="ldg_area"><option value="">{{ region_empty_label|default('Use linked / source region, or leave unassigned') }}</option>{% for area in ldg_areas %}<option value="{{ area }}" {% if values.get('ldg_area')==area %}selected{% endif %}>{{ region_labels.get(area,area) }}</option>{% endfor %}</select></label>
 {% include 'location_picker.html' %}
 {% include 'headcode_fields.html' %}
 </fieldset>
