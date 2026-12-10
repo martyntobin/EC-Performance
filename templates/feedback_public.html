@@ -23,14 +23,14 @@
 {{ input('name','Your name',maxlen=120,required=response_requested,contact=true) }}
 <label class="check"><input type="checkbox" name="response_requested" value="yes" data-response-requested aria-describedby="response-help" {% if response_requested %}checked{% endif %}> I would like a response</label>
 </div>{{ input('email','Email address',type='email',maxlen=254,required=response_requested,contact=true) }}</div>
-<p class="muted" id="response-help">You can submit anonymously. If you would like a response, provide your name and email address. Replies are shared through your private conversation link in this system.</p>
+<p class="muted" id="response-help">You can submit anonymously. If you would like a response, provide your name and email address. We will email an acknowledgement and an update when an owner is allocated. Our response target is seven calendar days from submission.</p>
 {{ input('title','Subject',required=true) }}
 <label class="field"><span>Your feedback *</span><textarea name="body" rows="7" maxlength="5000" required placeholder="What happened or could be improved? Include dates, train headcodes or examples where useful.">{{ request.form.get('body','') }}</textarea></label>
 {% include 'location_fields.html' %}
 <div class="feedback-trap" aria-hidden="true"><label>Leave this blank<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <p class="muted">Your feedback and any contact details you choose to provide are available to authorised performance staff. Relevant details may be copied into a planning record for follow-up. Keep unnecessary personal information out of your message.</p>
 <p class="muted">This form is for performance improvement. Use established operational channels for urgent or safety-related matters.</p>
-<p class="muted">After submitting, save your private conversation link to read replies and add details. Responses are posted in the system; no email is sent.</p>
+<p class="muted">If you request a response, updates will arrive by email. You can use the link in those emails to provide further details.</p>
 <button class="primary">Submit feedback</button><small>Fields marked * are required.</small>
 </form>
 {% elif screen=='unlock' %}
@@ -42,8 +42,8 @@
 {% if request.args.get('received') %}<p class="notice" role="status">Thank you — your feedback has been received.</p>{% endif %}
 <p class="record-reference">{{ case.reference }}</p><h1>{{ case.title }}</h1>
 <p><span class="status-chip">{{ case.status }}</span> · Received {{ case.created.strftime('%d %b %Y') }}</p>
-<p class="muted">{{ 'You requested a response.' if case.get('response_requested',true) else 'You did not request a response.' }}</p>
-<details class="feedback-link" {% if request.args.get('received') %}open{% endif %}><summary>Your private link</summary><p>Save this link to return later and check for replies. Anyone with it can read this conversation and reply. It expires on {{ case.access_expires.strftime('%d %b %Y') }}.</p><label class="field"><span>Private link</span><input readonly value="{{ private_link }}" aria-label="Private link"></label></details>
+<p class="muted">{{ 'You requested a response.' if case.get('response_requested',false) else 'You did not request a response.' }}</p>
+{% if case.get('response_requested') %}<p>Response target: <strong>{{ response_due_display }}</strong> — seven calendar days from submission.</p>{% if acknowledgement and acknowledgement.status=='accepted' %}<p class="notice">Your acknowledgement email has been sent. Please check your inbox.</p>{% elif acknowledgement and acknowledgement.status in ['unconfirmed','sending'] %}<p class="notice">Your feedback is saved, but the acknowledgement email could not be confirmed. Keep your reference {{ case.reference }}.</p>{% elif acknowledgement and acknowledgement.status=='disabled' %}<p class="notice">Your feedback is saved. Email sending is currently unavailable; keep your reference {{ case.reference }}.</p>{% endif %}{% endif %}
 <article class="feedback-message"><strong>You</strong><p class="prose">{{ case.body }}</p>{% include 'feedback_geography.html' %}</article>
 {% for message in messages %}<article class="feedback-message {{ 'from-team' if message.kind=='reply' else '' }}"><strong>{{ 'Performance team' if message.kind=='reply' else 'You' }}</strong><small>{{ message.created.strftime('%d %b %Y, %H:%M') }} UTC</small><p class="prose">{{ message.body }}</p></article>{% endfor %}
 <form method="post" class="stack">{{ csrf() }}<input type="hidden" name="message_id" value="{{ message_id }}"><label class="field"><span>Add further details</span><textarea name="body" required maxlength="5000" rows="5">{{ request.form.get('body','') }}</textarea></label><button class="primary">Send further details</button></form>

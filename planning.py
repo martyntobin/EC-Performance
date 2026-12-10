@@ -18,6 +18,7 @@ from bson import ObjectId
 from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template, current_app
 from pymongo import ReturnDocument
 from itsdangerous import URLSafeSerializer, BadSignature
+from werkzeug.datastructures import MultiDict
 
 from plan_timeline import build_timeline
 from route_overview import geography, headcode_register, UNKNOWN_AREA
@@ -32,7 +33,7 @@ from subscription_reports import SYSTEMS as SUBSCRIPTION_SYSTEMS, workbook as su
 from milestone_schedule import baseline, schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
-from feedback import can_manage as can_manage_feedback, CONVERSIONS, feedback_geography, submitter_name
+from feedback import can_manage as can_manage_feedback, CONVERSIONS, feedback_geography, submitter_name, response_due
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
@@ -721,6 +722,62 @@ def register_planning(app, db, hierarchy, protected, page):
     def plan_creation_token():
         signer = URLSafeSerializer(current_app.secret_key, salt='new-plan')
         return request.form.get('creation_token') or signer.dumps({'id':uuid.uuid4().hex,'user':str(g.user['_id'])})
+
+    def prepare_feedback_review(case, person):
+        membership = hierarchy.profile(person)
+        if not membership:
+            raise ValueError("Set the feedback owner's organisation, function and sub-function in Settings before allocating a review.")
+        geography_values = feedback_geography(case)
+        form = MultiDict({**membership, **{k:v if v is not None else '' for k,v in geography_values.items()
+                                          if k not in ('headcodes','headcode_services','headcode_operator_id')},
+            'title':('Review feedback '+case['reference']+' · '+case['title'])[:200],
+            'description':'Review feedback '+case['reference']+'. Record the outcome in Feedback and respond if requested. '
+                          'Complete this action with a comment when the review is finished.',
+            'owner_id':str(person['_id']), 'due_date':response_due(case), 'status':'Open',
+            'headcode_rows_present':'1'})
+        form.setlist('service_headcode',[r['headcode'] for r in geography_values['headcode_services']])
+        form.setlist('service_operator_id',[r['operator_id'] for r in geography_values['headcode_services']])
+        value = payload('action',form)
+        return {**value, 'source_feedback_id':case['_id'], 'source_feedback_reference':case['reference'],
+                'feedback_review':True, 'feedback_response_due_date':response_due(case)}
+
+    def sync_feedback_review(case):
+        pending = case['pending_review_assignment']
+        rid = 'feedback-review-'+case['_id']
+        value = pending['values']
+        audit = {'at':pending['at'], 'by':pending['by'], 'name':pending['name'],
+                 'action':'Feedback review allocated', 'message':'Source: '+case['reference']}
+        existing = records.find_one({'_id':rid})
+        if not existing and value:
+            record = references.prepare({'_id':rid,'kind':'action',**value, 'revision':1, 'archived':False,
+                'created':pending['at'],'updated':pending['at'],'created_by':pending['by'],
+                'feedback_assignment_revision':pending['sequence'], 'comments':[], 'assignment_events':[],
+                'history':[{**audit,'before':{},'after':value}]})
+            records.update_one({'_id':rid},{'$setOnInsert':record},upsert=True)
+        for attempt in range(3):
+            existing = records.find_one({'_id':rid})
+            if not existing or is_closed(existing) or existing.get('feedback_assignment_revision',0)>=pending['sequence']:
+                break
+            patch = ({k:value[k] for k in ('owner_id','owner_email','org_id','org','function_id','function','subfunction_id','subfunction')}
+                     if value else {'owner_id':'','owner_email':''})
+            before = {k:existing.get(k,'') for k in patch if existing.get(k,'')!=patch[k]}
+            changed = {k:patch[k] for k in before}
+            update = {'$set':{**patch,'feedback_assignment_revision':pending['sequence'],'updated':pending['at']},
+                      '$inc':{'revision':1}}
+            if changed:
+                update['$push']={'history':{**audit,'before':before,'after':changed}}
+            if records.update_one({'_id':rid,'revision':existing['revision'],
+                                   'status':{'$nin':list(CLOSED_STATUSES)}},update).matched_count:
+                break
+        else:
+            abort(409)
+        patch = {'$unset':{'pending_review_assignment':''}}
+        if existing:
+            patch['$addToSet']={'linked_ids':rid}
+        db.feedback_cases.update_one({'_id':case['_id'],'pending_review_assignment.id':pending['id']},patch)
+
+    app.extensions['feedback'].prepare_review_action = prepare_feedback_review
+    app.extensions['feedback'].sync_review_action = sync_feedback_review
 
     def initial_milestones(plan, form):
         titles = form.getlist('milestone_title')

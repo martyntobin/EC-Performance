@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 from flask import (Blueprint, abort, current_app, flash, g, redirect,
@@ -67,6 +68,10 @@ def submitter_name(case):
     return case.get('name') or ('Name not provided' if case.get('email') else 'Anonymous submitter')
 
 
+def response_due(case):
+    return case.get('response_due_date') or (case['created'].astimezone(ZoneInfo('Europe/London')).date()+timedelta(days=7)).isoformat()
+
+
 class Feedback:
     def __init__(self, app, db):
         self.app, self.db = app, db
@@ -74,9 +79,11 @@ class Feedback:
         self.cases.create_index('reference', unique=True)
         self.cases.create_index([('status', 1), ('updated', -1)])
         self.messages.create_index([('feedback_id', 1), ('created', 1)])
+        self.mail = db.feedback_mail
+        self.mail.create_index([('feedback_id', 1), ('created', 1)])
 
     def get(self, fid):
-        case = self.cases.find_one({'_id': fid})
+        case = self.cases.find_one({'_id': fid, 'deleted': {'$ne': True}})
         if not case:
             abort(404)
         return case
@@ -87,11 +94,37 @@ class Feedback:
                 'by': str(actor['_id']) if actor else 'submitter',
                 'name': actor['name'] if actor else 'Submitter'}
 
-    def update(self, case, patch, event):
-        if not self.cases.update_one({'_id': case['_id'], 'revision': case['revision']},
+    def update(self, case, patch, event, notification=None):
+        pushes = {'history': event}
+        if notification:
+            pushes['notifications'] = notification
+        if not self.cases.update_one({'_id': case['_id'], 'revision': case['revision'], 'deleted': {'$ne': True}},
                 {'$set': {**patch, 'updated': now()}, '$inc': {'revision': 1},
-                 '$push': {'history': event}}).matched_count:
+                 '$push': pushes}).matched_count:
             abort(409)
+
+    def finish_events(self, case):
+        # Persisted allocation intent allows a later request to repair an
+        # interrupted action creation without duplicating the action or email.
+        case = self.get(case['_id'])
+        if case.get('pending_review_assignment'):
+            self.sync_review_action(case)
+            case = self.get(case['_id'])
+        for notification in case.get('notifications', []):
+            self.mail.update_one({'_id': notification['id']}, {'$setOnInsert': {
+                'feedback_id': case['_id'], 'kind': notification['kind'],
+                'created': notification['at'], 'status': 'pending'}}, upsert=True)
+            if notification['kind']=='allocation' and notification.get('owner_id') != case.get('assigned_to'):
+                self.mail.update_one({'_id':notification['id'],'status':'pending'}, {'$set':{'status':'superseded'}})
+                continue
+            claimed = self.mail.find_one_and_update({'_id': notification['id'], 'status': 'pending'},
+                {'$set': {'status': 'sending', 'attempted_at': now()}}, return_document=ReturnDocument.AFTER)
+            if not claimed:
+                continue
+            result = feedback_mail.send_notification(self.app.config, case, notification, self.link(case))
+            self.mail.update_one({'_id': notification['id'], 'status': 'sending'}, {'$set': {
+                'status': result['status'], 'provider_id': result.get('provider_id',''), 'finished_at': now()}})
+        return case
 
     def token(self, case):
         value = f"feedback-private/{case['_id']}/{case['access_version']}"
@@ -103,14 +136,14 @@ class Feedback:
 
     def private_case(self):
         access = session.get('feedback_access', {})
-        case = self.cases.find_one({'_id': access.get('id'), 'access_version': access.get('version'),
+        case = self.cases.find_one({'_id': access.get('id'), 'access_version': access.get('version'), 'deleted': {'$ne': True},
                                     'access_expires': {'$gt': now()}})
         return case
 
     def linked(self, fid):
         return list(self.db.planning_records.find({'source_feedback_id': fid},
             {'reference': 1, 'kind': 1, 'title': 1, 'status': 1, 'owner_id': 1,
-             'owner_email': 1, 'due_date': 1, 'archived': 1}).sort('created', 1))
+             'owner_email': 1, 'due_date': 1, 'archived': 1, 'feedback_review':1}).sort('created', 1))
 
     def record_link(self, case, record):
         # Deterministic event identity makes repairing a partial conversion safe.
@@ -143,7 +176,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             kwargs.update(geography_context(kwargs['case']))
         return page('feedback', title=kwargs.pop('title', 'Feedback'), feedback_screen=screen,
                     statuses=STATUSES, conversion_types=CONVERSIONS, ldg_areas=LDG_AREAS,
-                    email_ready=feedback_mail.ready(app.config) and bool(kwargs.get('case', {}).get('email')),
+                    email_ready=feedback_mail.ready(app.config) and feedback_mail.opted_in(kwargs.get('case', {})),
                     submitter_name=submitter_name, **kwargs)
 
     def public_page(screen, **kwargs):
@@ -158,6 +191,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 headcode_help_text='Add one headcode and its train operator per row. Selected operators show their TOC code. Leave blank if it does not apply.')
         elif kwargs.get('case'):
             kwargs.update(geography_context(kwargs['case']))
+            kwargs['response_due_display'] = datetime.fromisoformat(response_due(kwargs['case'])).strftime('%d %b %Y')
         response = app.make_response(render_template('feedback_public.html', screen=screen, **kwargs))
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['X-Robots-Tag'] = 'noindex, nofollow'
@@ -229,15 +263,20 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                         throttle('feedback-address', email, 5, window=3600)
                     number = db.planning_counters.find_one_and_update({'_id': 'feedback-reference'},
                         {'$inc': {'value': 1}}, upsert=True, return_document=ReturnDocument.AFTER)['value']
+                    received = now()
+                    due = response_due({'created':received})
+                    notifications = [{'id': token+'-acknowledgement', 'kind':'acknowledgement',
+                        'at':received, 'due_date':due}] if feedback_mail.opted_in(data) else []
                     case = {'_id': token, 'reference': f'F{number:04d}', **data, 'status': 'Received',
-                            'created': now(), 'updated': now(), 'revision': 1, 'assigned_to': '',
+                            'created': received, 'updated': received, 'revision': 1, 'assigned_to': '',
+                            'response_due_date':due, 'notifications':notifications,
                             'access_version': secrets.token_hex(16), 'access_expires': now()+timedelta(days=180),
                             'linked_ids': [], 'history': [service.event('Feedback received')]}
                     try:
                         service.cases.insert_one(case)
                     except DuplicateKeyError:
                         pass  # The same browser submission has already been saved.
-                case = service.get(token)
+                case = service.finish_events(service.get(token))
                 session['feedback_access'] = {'id': token, 'version': case['access_version']}
                 return redirect(url_for('feedback.track', received='1'), 303)
             except ValueError as exc:
@@ -251,7 +290,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
     def unlock():
         visitor_limit('feedback-unlock', 30)
         token = request.form.get('token', '')
-        case = service.cases.find_one({'_id': token.split('.')[0], 'access_expires': {'$gt': now()}})
+        case = service.cases.find_one({'_id': token.split('.')[0], 'access_expires': {'$gt': now()}, 'deleted': {'$ne': True}})
         if not case or not hmac.compare_digest(token, service.token(case)):
             return public_page('unlock', error='This private link is unavailable or has expired.'), 400
         session['feedback_access'] = {'id': case['_id'], 'version': case['access_version']}
@@ -282,7 +321,8 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             except ValueError as exc:
                 error = str(exc)
         messages = list(service.messages.find({'feedback_id': case['_id'], 'visibility': 'public'}).sort('created', 1))
-        return public_page('thread', case=case, messages=messages, private_link=service.link(case),
+        acknowledgement = service.mail.find_one({'_id':case['_id']+'-acknowledgement'})
+        return public_page('thread', case=case, messages=messages, acknowledgement=acknowledgement,
                            message_id=uuid.uuid4().hex, error=error), (400 if error else 200)
 
     @bp.post('/feedback/leave')
@@ -293,7 +333,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
     @bp.get('/planning/feedback')
     @staff
     def inbox():
-        query = {}
+        query = {'deleted': {'$ne': True}}
         status = request.args.get('status', '')
         if status in STATUSES: query['status'] = status
         if request.args.get('mine') == '1': query['assigned_to'] = str(g.user['_id'])
@@ -307,12 +347,16 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     .sort('updated', -1).skip((page_number-1)*30).limit(31))
         names = {str(p['_id']): p['name'] for p in db.users.find({}, {'name': 1})}
         return staff_page('inbox', cases=rows[:30], more=len(rows)>30, page_number=page_number,
-                          counts={s: service.cases.count_documents({'status': s}) for s in STATUSES}, names=names)
+                          counts={s: service.cases.count_documents({'status': s, 'deleted': {'$ne': True}}) for s in STATUSES}, names=names)
 
     @bp.route('/planning/feedback/<fid>', methods=['GET', 'POST'])
     @staff
     def detail(fid):
-        case = service.get(fid)
+        deleted = service.cases.find_one({'_id':fid, 'deleted':True}, {'reference':1,'deleted_at':1})
+        if deleted:
+            if request.method != 'GET': abort(404)
+            return staff_page('deleted', title=deleted['reference'], deleted_at=deleted['deleted_at'], linked=service.linked(fid))
+        case = service.finish_events(service.get(fid))
         error = None
         if request.method == 'POST':
             try:
@@ -323,7 +367,9 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     if status not in STATUSES: raise ValueError('Choose a feedback status.')
                     assignee = request.form.get('assigned_to', '')
                     person = db.users.find_one({'_id': ObjectId(assignee), 'status': 'active'}) if ObjectId.is_valid(assignee) else None
-                    if assignee and (not person or not can_manage(person)): raise ValueError('Choose a feedback manager.')
+                    if assignee and (not person or not can_manage(person)): raise ValueError('Choose a feedback owner.')
+                    if person and assignee != case.get('assigned_to','') and status == 'Received':
+                        status = 'Acknowledged'
                     area = request.form.get('ldg_area', case.get('ldg_area', '')).strip()
                     if area and area not in LDG_AREAS:
                         raise ValueError('Choose a valid Performance Region.')
@@ -336,11 +382,23 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     if area != previous_area:
                         labels = region_labels(db)
                         detail += f" Performance Region: {labels.get(previous_area, previous_area or 'Unassigned')} → {labels.get(area, area or 'Unassigned')}."
+                    patch = {'status': status, 'assigned_to': assignee, 'ldg_area': area, 'new_details': False}
+                    notification = None
+                    if assignee != case.get('assigned_to',''):
+                        assignment_id = fid+'-allocation-'+str(case['revision']+1)
+                        action_values = service.prepare_review_action({**case, 'ldg_area':area}, person) if person else None
+                        patch['pending_review_assignment'] = {'id':assignment_id, 'sequence':case['revision']+1,
+                            'values':action_values, 'at':now(), 'by':str(g.user['_id']), 'name':g.user['name']}
+                        patch['response_due_date'] = response_due(case)
+                        if person and feedback_mail.opted_in(case):
+                            notification = {'id':assignment_id,'kind':'allocation','owner_name':person['name'],'owner_id':assignee,
+                                'at':now(),'due_date':response_due(case)}
+                        detail += f" Feedback owner: {person['name'] if person else 'Unassigned'}. Review action synchronised."
                     event = service.event('Status / review updated', detail)
                     if area != previous_area:
                         event.update(before={'ldg_area': previous_area}, after={'ldg_area': area})
-                    service.update(case, {'status': status, 'assigned_to': assignee, 'ldg_area': area,
-                                          'new_details': False}, event)
+                    service.update(case, patch, event, notification)
+                    service.finish_events(case)
                 elif action == 'note':
                     body = required(request.form, 'body', 'Internal note', 5000)
                     service.update(case, {}, service.event('Internal note', body))
@@ -357,8 +415,32 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         names = {str(p['_id']):p['name'] for p in db.users.find({}, {'name':1})}
         return staff_page('detail', title=case['reference'], case=case, managers=managers,
              messages=list(service.messages.find({'feedback_id': fid}).sort('created', 1)),
-             linked=linked, linked_kinds={r['kind'] for r in linked}, names=names,
-             draft_id=uuid.uuid4().hex, private_link=service.link(case), error=error), (400 if error else 200)
+             linked=linked, linked_kinds={r['kind'] for r in linked if not r.get('feedback_review')}, names=names,
+             draft_id=uuid.uuid4().hex, response_due_date=response_due(case),
+             response_due_display=datetime.fromisoformat(response_due(case)).strftime('%d %b %Y'),
+             notifications=list(service.mail.find({'feedback_id':fid}).sort('created',1)), error=error), (400 if error else 200)
+
+    @bp.route('/planning/feedback/<fid>/delete', methods=['GET', 'POST'])
+    @staff
+    def delete(fid):
+        # Keep the audit and linked work. Deleted cases cannot be opened by
+        # submitters, replied to, converted or used to send pending emails.
+        case = service.get(fid)
+        if request.method == 'POST':
+            if request.form.get('confirm') != 'yes': abort(400)
+            if request.form.get('revision') != str(case['revision']): abort(409)
+            removed_at = now()
+            result = service.cases.update_one({'_id':fid,'revision':case['revision'],'deleted':{'$ne':True}},
+                {'$set':{'deleted':True,'deleted_at':removed_at,'deleted_by':str(g.user['_id']),
+                         'updated':removed_at,'access_version':secrets.token_hex(16),'access_expires':removed_at},
+                 '$unset':{'pending_review_assignment':''}, '$inc':{'revision':1},
+                 '$push':{'history':service.event('Feedback deleted',
+                    'Removed from the inbox; submitter access disabled. Linked work and audit retained.')}})
+            if not result.matched_count: abort(409)
+            service.mail.update_many({'feedback_id':fid,'status':'pending'}, {'$set':{'status':'cancelled'}})
+            flash('Feedback deleted. Any linked actions, risks and problem statements have been kept.')
+            return redirect(url_for('feedback.inbox'), 303)
+        return staff_page('delete', title='Delete '+case['reference'], case=case, linked=service.linked(fid))
 
     @bp.post('/planning/feedback/<fid>/reply')
     @staff
@@ -383,7 +465,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             if request.form.get('confirm') != 'yes': abort(400)
             mode = request.form.get('mode')
             if mode not in ('email', 'portal'): abort(400)
-            if mode == 'email' and (not feedback_mail.ready(app.config) or not case.get('email')): abort(409)
+            if mode == 'email' and (not feedback_mail.ready(app.config) or not feedback_mail.opted_in(case)): abort(409)
             # Do not silently retry ambiguous provider requests: no duplicate notifications.
             claimed = service.messages.find_one_and_update({'_id': mid, 'delivery': 'draft'},
                 {'$set': {'delivery': 'sending' if mode=='email' else 'published', 'visibility': 'public',

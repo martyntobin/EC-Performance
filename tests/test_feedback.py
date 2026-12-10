@@ -420,7 +420,7 @@ def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,k
     assert result.status_code==303 and db.planning_records.count_documents({'source_feedback_id':case['_id']})==1
     if kind=='action':
         db.planning_records.update_one({'_id':record['_id']},{'$set':{'status':'Closed'}})
-        assert b'Closed' in get(admin,'/planning/feedback/'+case['_id']).data
+        assert b'Complete' in get(admin,'/planning/feedback/'+case['_id']).data
         assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Acknowledged'
 
 
