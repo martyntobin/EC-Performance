@@ -88,7 +88,7 @@ def test_feedback_can_close_without_outstanding_actions_and_filter_closed(env,co
     assert get(admin,path+'/create/action').status_code==303
     assert post(admin,path+'/create/action',{'source_revision':case['revision']},form=path).status_code==303
     assert db.planning_records.count_documents({'source_feedback_id':case['_id'],'status':'Open','kind':'action'})==0
-    assert post(admin,path,{'action':'status','revision':saved['revision'],'status':'Investigate'}).status_code==303
+    assert post(admin,path,{'action':'status','revision':saved['revision'],'status':'Investigating'}).status_code==303
 
 
 def test_allocation_and_close_cannot_skip_new_review_action(env,monkeypatch):
@@ -96,7 +96,7 @@ def test_allocation_and_close_cannot_skip_new_review_action(env,monkeypatch):
     _,case=submit(app,db)
     result=allocate(admin,case,person,status='Closed')
     assert result.status_code==303 and '/investigate' in result.location
-    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Investigate'
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Investigating'
     assert db.planning_records.find_one({'feedback_review':True})['status']=='Open' and len(sent)==2
 
 
@@ -129,7 +129,7 @@ def test_concurrent_linked_action_reopens_closed_feedback_without_email(env):
     with app.test_request_context():
         service.record_link(case,action)
     saved=db.feedback_cases.find_one({'_id':case['_id']})
-    assert saved['status']=='Investigate' and saved['history'][-1]['action']=='Feedback reopened'
+    assert saved['status']=='Investigating' and saved['history'][-1]['action']=='Feedback reopened'
     assert db.feedback_mail.count_documents({'kind':'allocation'})==0
 
 

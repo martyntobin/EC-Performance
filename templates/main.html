@@ -52,7 +52,7 @@
         <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261208-plan-list1') }}">
         {% if view=='planning' %}<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='rail_maps.css',v='20261210-feedback-map') }}"><script src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}" defer></script><script src="{{ url_for('static',filename='rail_maps.js',v='20261210-feedback-map') }}" defer></script><script src="{{ url_for('static',filename='headcodes.js',v='20261209-headcodes3') }}" defer></script>{% endif %}
         <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261210-attachments') }}">
-        {% if view=='feedback' %}<script src="{{ url_for('static',filename='feedback.js',v='20261210-investigation') }}" defer></script>{% endif %}
+        {% if view=='feedback' %}<script src="{{ url_for('static',filename='feedback.js',v='20261210-reviewed') }}" defer></script>{% endif %}
         <script src="{{ url_for('static',filename='portal.js',v='20261208-progress1') }}" defer></script>
         <script src="{{ url_for('static',filename='navigation.js',v='20261208-progress1') }}" defer></script>
     </head>

@@ -27,16 +27,17 @@ access. Revocation takes effect on the next request;
 role changes to viewer or suspension also remove access. Permission changes are
 recorded in security history. Feedback managers can access all feedback cases.
 
-Each case has an F reference and Received, Investigate, Reviewed, Awaiting further
-information or Closed status. Investigate collects the feedback category, findings
-and outcome. Staff can keep investigating, mark Reviewed, or await further information.
-Reviewed requires a completed outcome and offers keep open or close. Closure requires
+Each case has an F reference and Received, Investigating, Reviewed, Awaiting further
+information or Closed status. Investigating and Awaiting further information save
+directly without classification or review questions. Choosing Reviewed opens the
+feedback category, findings and outcome form. The status changes only after the
+review is completed and confirmed. Reviewed offers keep open or close. Closure requires
 every linked action to be complete; the investigator can explicitly complete the
 automatic review action using the findings as its completion comment. Other actions
 must be completed separately. The confirmation step rechecks outstanding actions.
 A closure response is required only when the submitter requested a response; staff
 preview the recipient, message and attachments before choosing email or portal-only
-delivery. Old Acknowledged and Awaiting further details statuses migrate to the new
+delivery. Old Acknowledged, Investigate and Awaiting further details statuses migrate to the new
 names once, with an audit entry and no email. New details
 are highlighted independently of the status until staff save a review. Internal
 notes and status history are never returned by the submitter-facing routes.
@@ -96,8 +97,8 @@ approved planning users; private correspondence and contact details are not copi
 Each case can create one additional record per type, alongside its automatic review action. Deterministic record IDs prevent duplicate
 creation on retries. Record insertion precedes backlink/audit reconciliation so a
 retry recovers from a partial write. Follow-up creation changes Received to
-Investigate, never to Reviewed. Investigation outcomes that create work return to
-the investigation confirmation after the normal creation form. The case shows the linked record's current status
+Investigating, never to Reviewed. Review outcomes that create work return to
+the review confirmation after the normal creation form. The case shows the linked record's current status
 and action deadline; staff decide when to mark the feedback Reviewed. The planning
 record retains its source reference and creation audit, including when it is linked
 to a plan. Assignment notifications are queued without delivery.

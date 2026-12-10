@@ -96,7 +96,7 @@ def test_allocation_creates_one_linked_action_email_and_explicit_completion(env,
     assert action['ldg_area']=='Scotland' and action['location_id']=='YORK'
     assert action['headcode_services']==case['headcode_services']
     assert case['body'] not in action['description'] and case['email'] not in str(action)
-    assert saved['status']=='Investigate' and action['_id'] in saved['linked_ids']
+    assert saved['status']=='Investigating' and action['_id'] in saved['linked_ids']
     assert 'pending_review_assignment' not in saved
     assert len(sent)==2 and all(json.loads(r.data)['to']==['submitter@example.com'] for r in sent)
     assert person['name'] in json.loads(sent[-1].data)['text']

@@ -35,21 +35,45 @@ def finish_investigation(admin,db,case,**values):
     return result
 
 
-def test_investigation_classification_and_awaiting_information_keep_review_open(env,monkeypatch):
+def test_investigating_and_awaiting_information_save_without_review_questions(env,monkeypatch):
     app,db=env;admin,person,sent=configured(app,db,monkeypatch)
     _,case=submit(app,db,response_requested='')
-    assert allocate(admin,case,person).status_code==303
+    path='/planning/feedback/'+case['_id']
+    allocation=allocate(admin,case,person)
+    assert allocation.status_code==303 and allocation.location==path
     case=db.feedback_cases.find_one({'_id':case['_id']})
-    assert case['status']=='Investigate'
-    finish_investigation(admin,db,case,category='C1',outcome='ongoing',next_status='Awaiting further information')
-    saved=db.feedback_cases.find_one({'_id':case['_id']})
-    assert saved['status']=='Awaiting further information' and saved['feedback_category']=='C1'
-    assert saved['review_outcome']=='ongoing'
+    assert case['status']=='Investigating'
+    for status in ('Awaiting further information','Investigating'):
+        current=db.feedback_cases.find_one({'_id':case['_id']})
+        response=allocate(admin,current,person,status=status)
+        assert response.status_code==303 and response.location==path
+        saved=db.feedback_cases.find_one({'_id':case['_id']})
+        assert saved['status']==status and not saved.get('feedback_category')
+        assert not saved.get('review_outcome') and not saved.get('reviewed_at')
+        assert 'name="category"' not in get(admin,response.location).text
     assert db.planning_records.find_one({'feedback_review':True})['status']=='Open'
     assert sent==[]
-    page=get(admin,'/planning/feedback/'+case['_id']).text
-    assert 'Customer Assistance Booked' in page
-    assert 'Investigation recorded' in page
+    assert db.feedback_reviews.count_documents({})==0
+
+
+def test_selecting_reviewed_opens_required_questions_before_status_changes(env,monkeypatch):
+    app,db=env;admin,person,sent=configured(app,db,monkeypatch)
+    _,case=submit(app,db,response_requested='')
+    allocate(admin,case,person)
+    current=db.feedback_cases.find_one({'_id':case['_id']})
+    response=allocate(admin,current,person,status='Reviewed')
+    assert response.status_code==303 and '/investigate' in response.location
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Investigating'
+    form=get(admin,response.location).text
+    assert 'What type of feedback is it?' in form and 'Review outcome' in form
+    assert '<select name="next_status"' not in form
+    invalid=prepare_investigation(admin,db,case,category='')
+    assert invalid.status_code==400 and 'Choose the feedback type' in invalid.text
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Investigating'
+    finish_investigation(admin,db,case,category='C1')
+    saved=db.feedback_cases.find_one({'_id':case['_id']})
+    assert saved['status']=='Reviewed' and saved['feedback_category']=='C1'
+    assert not sent
 
 
 def test_mark_reviewed_completes_review_action_with_comment_and_keeps_case_open(env,monkeypatch):
@@ -63,7 +87,7 @@ def test_mark_reviewed_completes_review_action_with_comment_and_keeps_case_open(
     assert action['status']=='Closed'
     assert action['closure_comment']==saved['investigation_findings']
     assert action['comments'][-1]['body']==saved['investigation_findings']
-    assert 'through feedback investigation' in action['history'][-1]['action']
+    assert 'through feedback review' in action['history'][-1]['action']
     assert not sent
 
 
@@ -125,7 +149,7 @@ def test_outcome_creates_action_then_returns_to_confirmation(env,monkeypatch):
     _,case=submit(app,db,response_requested='')
     result=prepare_investigation(admin,db,case,outcome='action',disposition='close')
     assert result.status_code==400 and 'Keep this feedback open' in result.text
-    result=prepare_investigation(admin,db,case,outcome='action',next_status='Awaiting further information')
+    result=prepare_investigation(admin,db,case,outcome='action')
     assert '/create/action?review_id=' in result.location
     current=db.feedback_cases.find_one({'_id':case['_id']})
     created=post(admin,result.location,{'source_revision':current['revision'],**MEMBERSHIP,
@@ -136,7 +160,7 @@ def test_outcome_creates_action_then_returns_to_confirmation(env,monkeypatch):
     assert post(admin,created.location,{'revision':current['revision'],'confirm':'yes'}).status_code==303
     action=db.planning_records.find_one({'source_feedback_id':case['_id'],'kind':'action'})
     assert action['due_date']=='2026-12-24' and action['owner_id']==str(person['_id'])
-    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Awaiting further information'
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Reviewed'
 
 
 def test_response_composer_attaches_files_to_explicit_email(env,monkeypatch):
@@ -169,15 +193,38 @@ def test_category_list_uses_supplied_names():
 
 def test_old_statuses_migrate_once_without_emails(env):
     app,db=env
-    for index,status in enumerate(('Acknowledged','Awaiting further details')):
+    for index,status in enumerate(('Acknowledged','Awaiting further details','Investigate')):
         db.feedback_cases.insert_one({'_id':'old'+str(index),'reference':'F09'+str(index),
             'status':status,'revision':1,'history':[]})
     create_app(dict(app.config),db)
-    assert db.feedback_cases.find_one({'_id':'old0'})['status']=='Investigate'
+    assert db.feedback_cases.find_one({'_id':'old0'})['status']=='Investigating'
     assert db.feedback_cases.find_one({'_id':'old1'})['status']=='Awaiting further information'
+    assert db.feedback_cases.find_one({'_id':'old2'})['status']=='Investigating'
     create_app(dict(app.config),db)
     assert db.feedback_cases.find_one({'_id':'old0'})['revision']==2
+    assert db.feedback_cases.find_one({'_id':'old2'})['revision']==2
     assert db.feedback_mail.count_documents({})==0
+
+
+@pytest.mark.parametrize('status',['Investigate','Investigating','Awaiting further information'])
+def test_review_form_cannot_save_non_reviewed_status(env,status):
+    app,db=env;admin=owner(app)
+    _,case=submit(app,db,response_requested='')
+    result=prepare_investigation(admin,db,case,next_status=status)
+    assert result.status_code==400 and 'This form marks feedback Reviewed' in result.text
+    assert db.feedback_reviews.count_documents({})==0
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Received'
+
+
+def test_earlier_investigation_draft_cannot_restore_old_status(env):
+    app,db=env;admin=owner(app)
+    _,case=submit(app,db,response_requested='')
+    prepared=prepare_investigation(admin,db,case)
+    db.feedback_reviews.update_one({'feedback_id':case['_id']},{'$set':{'next_status':'Investigate'}})
+    path='/planning/feedback/'+case['_id']
+    result=post(admin,prepared.location,{'revision':case['revision'],'confirm':'yes'},form=path)
+    assert result.status_code==303 and result.location==path
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Received'
 
 
 @pytest.mark.parametrize('kind',['risk','opportunity'])

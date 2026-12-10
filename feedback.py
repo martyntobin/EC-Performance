@@ -29,7 +29,7 @@ from scoring import CLOSED_STATUSES, is_closed
 import feedback_mail
 import feedback_attachments
 
-STATUSES = ('Received', 'Investigate', 'Reviewed', 'Awaiting further information', 'Closed')
+STATUSES = ('Received', 'Investigating', 'Reviewed', 'Awaiting further information', 'Closed')
 CONVERSIONS = {'action': 'Action', 'risk': 'Risk', 'opportunity': 'Problem statement'}
 PUBLIC_ENDPOINTS = {'feedback.submit', 'feedback.track', 'feedback.unlock', 'feedback.leave',
                     'feedback.rail_location_search', 'feedback.public_attachment'}
@@ -84,7 +84,7 @@ class Feedback:
         db.feedback_attachments.create_index([('feedback_id', 1), ('created', 1)])
         self.mail = db.feedback_mail
         self.mail.create_index([('feedback_id', 1), ('created', 1)])
-        for old, new in [('Acknowledged','Investigate'), ('Awaiting further details','Awaiting further information')]:
+        for old, new in [('Acknowledged','Investigating'), ('Investigate','Investigating'), ('Awaiting further details','Awaiting further information')]:
             for case in self.cases.find({'status':old}, {'revision':1}):
                 self.cases.update_one({'_id':case['_id'],'revision':case['revision'],'status':old},
                     {'$set':{'status':new,'updated':now()},'$inc':{'revision':1},'$push':{'history':{
@@ -189,7 +189,7 @@ class Feedback:
         if record.get('kind') != 'action' or is_closed(record) or not record.get('source_feedback_id'):
             return
         self.cases.update_one({'_id': record['source_feedback_id'], 'status': 'Closed', 'deleted': {'$ne': True}},
-            {'$set': {'status': 'Investigate', 'updated': now()}, '$inc': {'revision': 1},
+            {'$set': {'status': 'Investigating', 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event('Feedback reopened',
                 'An outstanding linked action requires follow-up: '+record.get('reference', record['_id']))}})
 
@@ -200,8 +200,8 @@ class Feedback:
              '$inc': {'revision': 1}, '$push': {'history': self.event('Linked record created',
                  f"{CONVERSIONS[record['kind']]} {record['reference']}: {record['title']}")}})
         self.cases.update_one({'_id': case['_id'], 'status': 'Received'},
-            {'$set': {'status': 'Investigate', 'updated': now()}, '$inc': {'revision': 1},
-             '$push': {'history': self.event('Status changed', 'Received → Investigate; follow-up work assigned.')}})
+            {'$set': {'status': 'Investigating', 'updated': now()}, '$inc': {'revision': 1},
+             '$push': {'history': self.event('Status changed', 'Received → Investigating; follow-up work assigned.')}})
         self.reopen_for_action(record)
 
 
@@ -452,15 +452,15 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     person = db.users.find_one({'_id': ObjectId(assignee), 'status': 'active'}) if ObjectId.is_valid(assignee) else None
                     if assignee and (not person or not can_manage(person)): raise ValueError('Choose a feedback owner.')
                     if person and assignee != case.get('assigned_to','') and status == 'Received':
-                        status = 'Investigate'
+                        status = 'Investigating'
                     area = request.form.get('ldg_area', case.get('ldg_area', '')).strip()
                     if area and area not in LDG_AREAS:
                         raise ValueError('Choose a valid Performance Region.')
                     note = request.form.get('note', '').strip()
                     if len(note)>2000: raise ValueError('Keep the review note within 2,000 characters.')
-                    review_target = status if status != case['status'] and status in ('Investigate','Reviewed','Awaiting further information','Closed') else None
-                    if review_target in ('Reviewed','Awaiting further information','Closed'):
-                        status = 'Investigate' if case['status']=='Received' else case['status']
+                    review_target = status if status != case['status'] and status in ('Reviewed','Closed') else None
+                    if review_target:
+                        status = 'Investigating' if person and assignee != case.get('assigned_to','') and case['status']=='Received' else case['status']
                     detail = f"{case['status']} → {status}. Manager: {person['name'] if person else 'Unassigned'}. {note}"
                     previous_area = case.get('ldg_area', '')
                     if area != previous_area:
@@ -491,7 +491,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                                    service.event('Private link replaced', 'Earlier links and submitter sessions no longer work.'))
                 else: abort(400)
                 if action=='status' and review_target:
-                    return redirect(url_for('feedback.review', fid=fid, next='Reviewed' if review_target=='Closed' else review_target, disposition='close' if review_target=='Closed' else 'open'), 303)
+                    return redirect(url_for('feedback.review', fid=fid, disposition='close' if review_target=='Closed' else 'open'), 303)
                 flash('Feedback updated.')
                 return redirect(url_for('feedback.detail', fid=fid), 303)
             except ValueError as exc:

@@ -23,14 +23,20 @@
     clear.addEventListener('click', () => { filesInput.value = ''; updateFiles(); });
   }
   document.querySelector('[data-feedback-back]')?.addEventListener('click', () => history.back());
+  const statusForm = document.querySelector('[data-feedback-status-form]')?.form;
+  if (statusForm) {
+    const button = statusForm.querySelector('button');
+    const currentStatus = statusForm.elements.status.value;
+    function updateStatusButton() {
+      button.textContent = statusForm.elements.status.value !== currentStatus && ['Reviewed', 'Closed'].includes(statusForm.elements.status.value)
+        ? 'Continue to review' : 'Save status and owner';
+    }
+    statusForm.elements.status.addEventListener('change', updateStatusButton);
+  }
   const investigation = document.querySelector('[data-feedback-investigation]');
   if (investigation) {
     function updateInvestigation() {
-      const reviewed = investigation.elements.next_status.value === 'Reviewed';
-      const closing = reviewed && investigation.elements.disposition.value === 'close';
-      investigation.querySelector('[data-review-disposition]').hidden = !reviewed;
-      const completion = investigation.querySelector('[data-review-completion]');
-      if (completion) completion.hidden = !reviewed;
+      const closing = investigation.elements.disposition.value === 'close';
       const response = investigation.querySelector('[data-review-response]');
       if (response) {
         response.hidden = !closing;
@@ -38,7 +44,6 @@
         response.querySelector('[name=response]').required = closing;
       }
     }
-    investigation.elements.next_status.addEventListener('change', updateInvestigation);
     investigation.elements.disposition.addEventListener('change', updateInvestigation);
     updateInvestigation();
   }
