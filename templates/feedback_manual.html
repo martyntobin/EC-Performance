@@ -1,0 +1,16 @@
+{% from 'feedback_public.html' import input %}
+<p class="intro">Record feedback received by email, phone, in a meeting or in person.</p>
+<form method="post" enctype="multipart/form-data" class="stack feedback-manual">
+{{ csrf() }}<input type="hidden" name="entry_token" value="{{ entry_token }}">
+<div class="feedback-pair"><label class="field"><span>Received via *</span><select name="received_via" required><option value="">Select source</option>{% for source in sources %}<option {% if values.get('received_via')==source %}selected{% endif %}>{{ source }}</option>{% endfor %}</select></label>
+{{ input('received_date','Date received','date',true,values.get('received_date',today)) }}</div>
+{{ input('title','Subject',required=true,maxlen=200) }}
+<label class="field"><span>Feedback *</span><textarea name="body" rows="6" maxlength="5000" required>{{ values.get('body','') }}</textarea></label>
+<div class="feedback-pair"><div class="stack">{{ input('name','Submitter name',required=values.get('response_requested')=='yes',maxlen=120,contact=true) }}
+<label class="check"><input type="checkbox" name="response_requested" value="yes" data-response-requested {% if values.get('response_requested')=='yes' %}checked{% endif %}> The person requested a response</label></div>
+{{ input('email','Email address','email',values.get('response_requested')=='yes',maxlen=254,contact=true) }}</div>
+<p class="muted">Name and email are optional unless a response was requested. Saving a manual entry sends no acknowledgement email. Owner updates and responses follow the recorded response preference.</p>
+{% set headcode_help_text='Add one headcode and its train operator per row, if known. Leave blank if the feedback does not relate to a specific service.' %}{% include 'location_fields.html' %}
+{% include 'feedback_attachment_fields.html' %}
+<div class="actions"><button class="primary">Save feedback</button><a href="{{ url_for('feedback.inbox') }}">Cancel</a></div>
+</form>

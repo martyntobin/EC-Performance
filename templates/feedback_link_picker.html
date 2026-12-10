@@ -1,0 +1,14 @@
+<fieldset class="feedback-work-picker" data-feedback-links data-links-url="{{ url_for('feedback.links',fid=case._id) }}" data-search-url="{{ url_for('feedback.record_search',fid=case._id) }}">
+<legend>Linked work</legend>
+<p class="muted">Search for existing work first, or create a new record. Add any combination of plans, risks, problem statements and actions. Links are saved as you add them; each record keeps its own status.</p>
+<div class="feedback-work-controls">
+<label class="field"><span>Record type</span><select data-work-kind>{% for kind,label in conversion_types.items() %}<option value="{{ kind }}" {% if kind=='risk' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="field"><span>Search reference or title</span><input type="search" maxlength="150" data-work-search placeholder="For example R0118 or fleet"></label>
+<button type="button" class="secondary" data-search-work>Search</button>
+<button type="submit" class="secondary" name="create_kind" value="risk" formnovalidate data-create-work>+ Create new risk</button>
+</div>
+<p class="muted" role="status" aria-live="polite" data-work-status></p>
+<div class="feedback-work-results" data-work-results></div>
+<h3>Associated with this feedback</h3>
+<ul class="feedback-linked-list" data-linked-work>{% for r in linked %}<li><div><a href="{{ url_for('planning.detail',rid=r._id) }}">{{ r.reference or r._id }} · {{ r.title }}</a><small>{{ 'Review action' if r.feedback_review else conversion_types.get(r.kind,r.kind) }}{% if r.status %} · {{ r.status }}{% endif %}</small></div></li>{% else %}<li>No work linked yet.</li>{% endfor %}</ul>
+</fieldset>

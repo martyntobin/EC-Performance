@@ -8,6 +8,7 @@ from flask import abort, flash, g, redirect, request, url_for
 import feedback_attachments
 import feedback_mail
 from scoring import CLOSED_STATUSES
+from feedback import CONVERSIONS
 
 CATEGORIES = {
     'B1':'Bikes', 'C1':'Customer Assistance Booked', 'C2':'Customer Assistance Unbooked',
@@ -23,7 +24,7 @@ CATEGORIES = {
     'T1':'Ticket / Revenue Related',
 }
 OUTCOMES = {'action':'Create an action', 'risk':'Create a risk',
-            'opportunity':'Create a problem statement', 'existing':'Covered by existing linked work',
+            'opportunity':'Create a problem statement', 'existing':'Managed through linked work',
             'none':'No additional work required'}
 
 
@@ -56,8 +57,10 @@ def register_review(bp, app, db, service, staff, page):
         if case['status']=='Closed':
             flash('Reopen the feedback before recording another review.')
             return redirect(url_for('feedback.detail', fid=fid), 303)
-        values = request.form if request.method=='POST' else (draft_for(fid,request.args['draft']) if request.args.get('draft') else {
-            'category':case.get('feedback_category',''), 'outcome':case.get('review_outcome',''),
+        resume_id = request.form.get('resume_draft','') if request.method=='POST' else request.args.get('draft','')
+        resumed = draft_for(fid,resume_id) if resume_id else {}
+        values = request.form if request.method=='POST' else (resumed or {
+            'category':case.get('feedback_category',''), 'outcome':'existing',
             'next_status':'Reviewed', 'disposition':request.args.get('disposition','open'),
             'note':case.get('investigation_findings',''), 'complete_review':'yes'})
         error = None
@@ -66,6 +69,25 @@ def register_review(bp, app, db, service, staff, page):
                 if request.form.get('revision')!=str(case['revision']): abort(409)
                 identity = request.form.get('review_id','')
                 if not re.fullmatch(r'[a-f0-9]{32}',identity): abort(400)
+                creating = values.get('create_kind','')
+                if creating and creating not in CONVERSIONS: abort(400)
+                retained = resumed.get('attachments', [])
+                if creating:
+                    # Save unfinished answers before opening a new-work form.
+                    # Classification/findings are required only when finishing the review.
+                    uploaded = feedback_attachments.validate_uploads(request.files.getlist('attachments'))
+                    if len(retained)+len(uploaded)>5 or sum(f['size'] for f in retained+uploaded)>feedback_attachments.MAX_TOTAL_BYTES:
+                        raise ValueError('Keep response attachments within five files and 20 MB in total.')
+                    draft = {'_id':identity, 'feedback_id':fid, 'by':str(g.user['_id']), 'created':datetime.now(timezone.utc),
+                        'category':values.get('category','')[:100], 'outcome':values.get('outcome','existing'),
+                        'next_status':'Reviewed', 'disposition':values.get('disposition','open'),
+                        'note':values.get('note','')[:5000], 'response':values.get('response','')[:5000],
+                        'complete_review':values.get('complete_review')=='yes', 'linking':True}
+                    if not drafts.find_one({'_id':identity}):
+                        draft['attachments'] = retained+feedback_attachments.save_uploads(db,fid,'review-'+identity,uploaded,draft['created'])
+                        drafts.update_one({'_id':identity},{'$setOnInsert':draft},upsert=True)
+                    draft_for(fid,identity)
+                    return redirect(url_for('planning.feedback_create',fid=fid,kind=creating,review_id=identity),303)
                 category, outcome = values.get('category'), values.get('outcome')
                 next_status, disposition = values.get('next_status'), values.get('disposition','open')
                 if category not in CATEGORIES: raise ValueError('Choose the feedback type.')
@@ -75,11 +97,14 @@ def register_review(bp, app, db, service, staff, page):
                 note = values.get('note','').strip()
                 if not note or len(note)>5000: raise ValueError('Record review findings of up to 5,000 characters.')
                 if outcome=='action' and disposition=='close': raise ValueError('Creating an action leaves work outstanding. Keep this feedback open until that action is complete.')
-                if outcome=='existing' and not service.linked(fid): raise ValueError('There is no linked work yet. Choose a record to create or another outcome.')
+                if outcome=='existing' and not service.linked(fid): raise ValueError('Search and link existing work, use + Create new, or choose No additional work required.')
                 response = values.get('response','').strip() if disposition=='close' and feedback_mail.opted_in(case) else ''
                 if disposition=='close' and feedback_mail.opted_in(case) and (not response or len(response)>5000):
                     raise ValueError('Write a response to the submitter before closing this feedback (up to 5,000 characters).')
                 uploaded = feedback_attachments.validate_uploads(request.files.getlist('attachments')) if response else []
+                retained = retained if response else []
+                if len(retained)+len(uploaded)>5 or sum(f['size'] for f in retained+uploaded)>feedback_attachments.MAX_TOTAL_BYTES:
+                    raise ValueError('Keep response attachments within five files and 20 MB in total.')
                 draft = {'_id':identity, 'feedback_id':fid, 'by':str(g.user['_id']), 'created':datetime.now(timezone.utc),
                     'category':category, 'outcome':outcome, 'next_status':next_status, 'disposition':disposition,
                     'note':note, 'response':response, 'complete_review':values.get('complete_review')=='yes'}
@@ -87,7 +112,7 @@ def register_review(bp, app, db, service, staff, page):
                     raise ValueError('Complete the outstanding linked actions before closing: '+', '.join(
                         row.get('reference',row.get('title',row['_id'])) for row in blocking_actions(case,draft))+'.')
                 if not drafts.find_one({'_id':identity}):
-                    draft['attachments'] = feedback_attachments.save_uploads(db,fid,'review-'+identity,uploaded,draft['created'])
+                    draft['attachments'] = retained+feedback_attachments.save_uploads(db,fid,'review-'+identity,uploaded,draft['created'])
                     drafts.update_one({'_id':identity},{'$setOnInsert':draft},upsert=True)
                 draft = draft_for(fid,identity)
                 if draft['outcome'] in ('action','risk','opportunity'):
@@ -97,13 +122,16 @@ def register_review(bp, app, db, service, staff, page):
                 error = str(exc)
         return page('investigate',title='Review '+case['reference'],case=case,values=values,error=error,
             review_id=uuid.uuid4().hex, categories=CATEGORIES,outcomes=OUTCOMES,
-            review_action=open_review_action(fid)), (400 if error else 200)
+            resume_draft=resume_id, retained_attachments=resumed.get('attachments',[]),
+            linked=service.linked(fid), review_action=open_review_action(fid)), (400 if error else 200)
 
     @bp.route('/planning/feedback/<fid>/investigate/<review_id>', methods=['GET','POST'], endpoint='review_confirm')
     @staff
     def confirm(fid,review_id):
         case=service.get(fid)
         draft=draft_for(fid,review_id)
+        if draft.get('linking'):
+            return redirect(url_for('feedback.review',fid=fid,draft=review_id),303)
         if draft['next_status'] != 'Reviewed' or draft['outcome'] not in OUTCOMES:
             flash('This draft used the earlier investigation form. Save Investigating or Awaiting further information from Manage feedback, or choose Review feedback when ready.')
             return redirect(url_for('feedback.detail',fid=fid),303)
@@ -123,6 +151,8 @@ def register_review(bp, app, db, service, staff, page):
                 if draft['response'] and not feedback_mail.opted_in(case): abort(409)
                 if case.get('last_investigation_id')!=review_id:
                     if request.form.get('revision')!=str(case['revision']) or case['status']=='Closed': abort(409)
+                    if draft['outcome']=='existing' and not service.linked(fid):
+                        raise ValueError('No work is linked now. Change your answers and link the relevant records, or choose No additional work required.')
                     if draft['disposition']=='close' and blockers:
                         raise ValueError('Complete the outstanding linked actions before closing: '+', '.join(
                             row.get('reference',row.get('title',row['_id'])) for row in blockers)+'.')
@@ -150,6 +180,11 @@ def register_review(bp, app, db, service, staff, page):
                             '. Outcome: '+OUTCOMES[draft['outcome']]+('. Linked record: '+selected['reference'] if selected else '')+'. '+draft['note'])
                     service.update(case,patch,service.event('Feedback review recorded',detail))
                     case=service.get(fid)
+                    if target=='Closed' and service.outstanding_actions(fid):
+                        service.update(case,{'status':'Investigating','last_investigation_id':''},service.event('Feedback reopened','Linked work changed during closure. Outstanding actions require follow-up.'))
+                        raise ValueError('An outstanding action was linked during this review. Complete it before closing.')
+                if draft['disposition']=='close' and case['status']!='Closed':
+                    raise ValueError('This feedback is open again. Refresh and review its linked actions before closing or sending a closure response.')
                 if draft['response']:
                     mid=fid+'-investigation-response-'+review_id
                     service.messages.update_one({'_id':mid},{'$setOnInsert':{
@@ -162,5 +197,5 @@ def register_review(bp, app, db, service, staff, page):
             except ValueError as exc:
                 error=str(exc)
         return page('investigation_confirm',title='Confirm review',case=case,draft=draft,
-            categories=CATEGORIES,outcomes=OUTCOMES,selected=selected,blockers=blockers,
+            categories=CATEGORIES,outcomes=OUTCOMES,selected=selected,linked=service.linked(fid),blockers=blockers,
             review_action=open_review_action(fid),error=error), (400 if error else 200)

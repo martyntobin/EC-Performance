@@ -31,7 +31,7 @@ import feedback_mail
 import feedback_attachments
 
 STATUSES = ('Received', 'Investigating', 'Reviewed', 'Awaiting further information', 'Closed')
-CONVERSIONS = {'action': 'Action', 'risk': 'Risk', 'opportunity': 'Problem statement'}
+CONVERSIONS = {'plan': 'Plan', 'risk': 'Risk', 'opportunity': 'Problem statement', 'action': 'Action'}
 PUBLIC_ENDPOINTS = {'feedback.submit', 'feedback.track', 'feedback.unlock', 'feedback.leave',
                     'feedback.rail_location_search', 'feedback.public_attachment'}
 
@@ -72,7 +72,7 @@ def submitter_name(case):
 
 
 def response_due(case):
-    return case.get('response_due_date') or (case['created'].astimezone(ZoneInfo('Europe/London')).date()+timedelta(days=7)).isoformat()
+    return case.get('response_due_date') or ((case.get('received_at') or case['created']).astimezone(ZoneInfo('Europe/London')).date()+timedelta(days=7)).isoformat()
 
 
 class Feedback:
@@ -81,10 +81,13 @@ class Feedback:
         self.cases, self.messages = db.feedback_cases, db.feedback_messages
         self.cases.create_index('reference', unique=True)
         self.cases.create_index([('status', 1), ('updated', -1)])
+        self.cases.create_index('linked_ids')
         self.messages.create_index([('feedback_id', 1), ('created', 1)])
         db.feedback_attachments.create_index([('feedback_id', 1), ('created', 1)])
         self.mail = db.feedback_mail
         self.mail.create_index([('feedback_id', 1), ('created', 1)])
+        db.planning_records.create_index('feedback_ids')
+        db.planning_records.create_index('source_feedback_id')
         for old, new in [('Acknowledged','Investigating'), ('Investigate','Investigating'), ('Awaiting further details','Awaiting further information')]:
             for case in self.cases.find({'status':old}, {'revision':1}):
                 self.cases.update_one({'_id':case['_id'],'revision':case['revision'],'status':old},
@@ -174,32 +177,49 @@ class Feedback:
                                     'access_expires': {'$gt': now()}})
         return case
 
+    def linked_query(self, fid):
+        case = self.cases.find_one({'_id': fid}, {'linked_ids': 1}) or {}
+        return {'$or': [{'source_feedback_id': fid}, {'feedback_ids': fid},
+                        {'_id': {'$in': case.get('linked_ids', [])}}]}
+
     def linked(self, fid):
-        return list(self.db.planning_records.find({'source_feedback_id': fid},
+        return list(self.db.planning_records.find(self.linked_query(fid),
             {'reference': 1, 'kind': 1, 'title': 1, 'status': 1, 'owner_id': 1,
-             'owner_email': 1, 'due_date': 1, 'archived': 1, 'feedback_review':1}).sort('created', 1))
+             'owner_email': 1, 'due_date': 1, 'archived': 1, 'feedback_review':1,
+             'source_feedback_id': 1}).sort('created', 1))
 
     def outstanding_actions(self, fid):
         # Archiving does not complete an action; it must still block closure.
         return list(self.db.planning_records.find(
-            {'source_feedback_id': fid, 'kind': 'action', 'status': {'$nin': list(CLOSED_STATUSES)}},
+            {**self.linked_query(fid), 'kind': 'action', 'status': {'$nin': list(CLOSED_STATUSES)}},
             {'reference': 1, 'title': 1}).sort('created', 1))
 
     def reopen_for_action(self, record):
         """Keep a concurrent action creation/reopening from leaving closed feedback with open work."""
-        if record.get('kind') != 'action' or is_closed(record) or not record.get('source_feedback_id'):
+        if record.get('kind') != 'action' or is_closed(record):
             return
-        self.cases.update_one({'_id': record['source_feedback_id'], 'status': 'Closed', 'deleted': {'$ne': True}},
+        identities = list(record.get('feedback_ids', []))
+        if record.get('source_feedback_id'): identities.append(record['source_feedback_id'])
+        self.cases.update_many({'$or': [{'_id': {'$in': identities}}, {'linked_ids': record['_id']}],
+                               'status': 'Closed', 'deleted': {'$ne': True}},
             {'$set': {'status': 'Investigating', 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event('Feedback reopened',
                 'An outstanding linked action requires follow-up: '+record.get('reference', record['_id']))}})
 
-    def record_link(self, case, record):
+    def record_link(self, case, record, *, created=True):
         # Deterministic event identity makes repairing a partial conversion safe.
+        update = {'$addToSet': {'feedback_ids': case['_id']}}
+        if not created:
+            when = now()
+            update.update({'$set': {'updated': when}, '$inc': {'revision': 1}, '$push': {'history': {
+                'at': when, 'by': str(g.user['_id']), 'name': g.user['name'], 'action': 'Feedback linked',
+                'before': {}, 'after': {'feedback_reference': case['reference']},
+                'message': 'Linked to feedback '+case['reference']+'.'}}})
+        self.db.planning_records.update_one({'_id': record['_id'], 'feedback_ids': {'$ne': case['_id']}}, update)
         self.cases.update_one({'_id': case['_id'], 'linked_ids': {'$ne': record['_id']}},
             {'$addToSet': {'linked_ids': record['_id']}, '$set': {'updated': now()},
-             '$inc': {'revision': 1}, '$push': {'history': self.event('Linked record created',
-                 f"{CONVERSIONS[record['kind']]} {record['reference']}: {record['title']}")}})
+             '$inc': {'revision': 1}, '$push': {'history': self.event('Linked record created' if created else 'Existing record linked',
+                 f"{CONVERSIONS[record['kind']]} {record.get('reference',record['_id'])}: {record['title']}")}})
         self.cases.update_one({'_id': case['_id'], 'status': 'Received'},
             {'$set': {'status': 'Investigating', 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event('Status changed', 'Received → Investigating; follow-up work assigned.')}})
@@ -283,6 +303,8 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
     def upload_too_large(error):
         if request.endpoint in ('feedback.review', 'feedback.prepare_reply'):
             return_url = url_for('feedback.detail', fid=request.view_args['fid'])
+        elif request.endpoint == 'feedback.manual':
+            return_url = url_for('feedback.manual')
         else:
             return_url = url_for('feedback.track' if request.endpoint=='feedback.track' else 'feedback.submit')
         return public_page('upload_error', return_url=return_url), 413
@@ -647,5 +669,9 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
 
     from feedback_review import register_review
     register_review(bp, app, db, service, staff, staff_page)
+    from feedback_links import register_links
+    register_links(bp, db, service, staff)
+    from feedback_manual import register_manual
+    register_manual(bp, app, db, service, staff, staff_page)
     app.register_blueprint(bp)
     return recover_submission

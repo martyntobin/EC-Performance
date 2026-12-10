@@ -742,8 +742,8 @@ def register_planning(app, db, hierarchy, protected, page):
                 if value['forum_id'] and not lookups.find_one({'_id': value['forum_id'], 'kind': 'forum', 'active': True}):
                     raise ValueError('Select an active forum.')
                 value['status'] = form.get('status', 'Open')
-                if old and old.get('source_feedback_id') and not is_closed(value) and db.feedback_cases.find_one(
-                        {'_id': old['source_feedback_id'], 'status': 'Closed', 'deleted': {'$ne': True}}):
+                if old and not is_closed(value) and db.feedback_cases.find_one(
+                        {'$or': [{'_id': {'$in': list(old.get('feedback_ids', [])) + ([old['source_feedback_id']] if old.get('source_feedback_id') else [])}}, {'linked_ids': old['_id']}], 'status': 'Closed', 'deleted': {'$ne': True}}):
                     raise ValueError('Reopen the linked feedback before reopening this action.')
             elif kind == 'opportunity':
                 value['priority'] = form.get('priority', 'Medium')
@@ -854,7 +854,7 @@ def register_planning(app, db, hierarchy, protected, page):
                 'assignment_events':assignments.events(value,None,g.user)})
         return rows
 
-    def persist_new_plan(plan):
+    def persist_new_plan(plan, *, send=True):
         # Retain prepared children until every insert succeeds; deterministic IDs make retries safe.
         plan = references.prepare(plan)
         records.update_one({'_id':plan['_id']},{'$setOnInsert':plan},upsert=True)
@@ -864,9 +864,9 @@ def register_planning(app, db, hierarchy, protected, page):
             child = references.prepare(child)
             records.update_one({'_id':child['_id']},{'$setOnInsert':child},upsert=True)
             references.ensure(records.find_one({'_id':child['_id']}))
-            assignments.queue_record(child['_id'])
+            assignments.queue_record(child['_id'], send=send)
         records.update_one({'_id':plan['_id']},{'$unset':{'_initial_milestones':''}})
-        assignments.queue_record(plan['_id'])
+        assignments.queue_record(plan['_id'], send=send)
 
     def form_page(kind, record=None, error=None):
         data = request.form if request.method == 'POST' else record or {'raised_by':g.user['name'], 'date_raised':today().isoformat(), 'plan_id': request.args.get('plan_id', ''), **(hierarchy.profile(g.user) or {})}
@@ -884,12 +884,31 @@ def register_planning(app, db, hierarchy, protected, page):
         feedback = app.extensions['feedback']
         case = feedback.get(fid)
         review = feedback.review_draft(fid, request.args['review_id']) if request.args.get('review_id') else None
-        if review and review['outcome'] != kind: abort(400)
-        rid = 'feedback-' + fid + '-' + kind
+        if review and not review.get('linking') and review['outcome'] != kind: abort(400)
+        signer = URLSafeSerializer(current_app.secret_key, salt='feedback-followup')
+        creation_token = request.form.get('feedback_creation_token')
+        if creation_token:
+            try:
+                identity = signer.loads(creation_token)
+                if identity['fid'] != fid or identity['kind'] != kind or identity['by'] != str(g.user['_id']): abort(400)
+                rid = identity['id']
+            except (BadSignature, KeyError, TypeError): abort(400)
+        elif review and review.get('linking'):
+            rid = 'feedback-' + fid + '-' + kind + '-' + review['_id']
+        elif request.method == 'GET' and not review:
+            rid = 'feedback-' + fid + '-' + kind + '-' + uuid.uuid4().hex
+        else:
+            rid = 'feedback-' + fid + '-' + kind  # Earlier forms and saved reviews.
+        creation_token = creation_token or signer.dumps({'id':rid,'fid':fid,'kind':kind,'by':str(g.user['_id'])})
+        def review_return():
+            return url_for('feedback.review',fid=fid,draft=review['_id']) if review.get('linking') else url_for('feedback.review_confirm',fid=fid,review_id=review['_id'])
         existing = records.find_one({'_id': rid})
         if existing:
-            if request.method == 'POST': feedback.record_link(case, existing)
-            if review: return redirect(url_for('feedback.review_confirm',fid=fid,review_id=review['_id']),303)
+            if request.method == 'POST':
+                if kind=='plan' and existing.get('_initial_milestones'):
+                    persist_new_plan(existing,send=False)
+                feedback.record_link(case, records.find_one({'_id':rid}))
+            if review: return redirect(review_return(),303)
             return redirect(nav_url('planning.detail', rid=rid), 303)
         if case['status'] == 'Closed':
             flash('Reopen this feedback before creating follow-up work.')
@@ -897,7 +916,7 @@ def register_planning(app, db, hierarchy, protected, page):
         error = None
         values = {**(hierarchy.profile(g.user) or {}), 'title': case['title'],
                   'description': case['body'], 'problem': case['body'],
-                  'raised_by': submitter_name(case), 'date_raised': case['created'].date().isoformat(),
+                  'raised_by': submitter_name(case), 'date_raised': (case.get('received_at') or case['created']).date().isoformat(),
                   **feedback_geography(case), 'status': 'Open'}
         if request.method == 'POST':
             values = request.form
@@ -906,7 +925,7 @@ def register_planning(app, db, hierarchy, protected, page):
                 value = payload(kind, request.form)
                 if kind == 'action' and not (value.get('owner_id') or value.get('owner_email')):
                     raise ValueError('Assign an owner to review this feedback. A due date is also required.')
-                if value.get('status') != 'Open':
+                if kind!='plan' and value.get('status') != 'Open':
                     raise ValueError('Create the follow-up as Open so its progress can be tracked.')
                 value.update(source_feedback_id=fid, source_feedback_reference=case['reference'])
                 record = references.prepare({'_id': rid, 'kind': kind, **value,
@@ -914,18 +933,22 @@ def register_planning(app, db, hierarchy, protected, page):
                     'created_by': str(g.user['_id']), 'comments': [],
                     'history': [event('Created from feedback', after=value, message='Source: '+case['reference'])],
                     'assignment_events': assignments.events(value, None, g.user)})
-                # One record per feedback/type; a retry repairs the backlink, never duplicates the work.
-                records.update_one({'_id': rid}, {'$setOnInsert': record}, upsert=True)
+                # One record per submitted form, so users can create several of each type.
+                if kind == 'plan':
+                    record['_initial_milestones'] = initial_milestones(record,request.form)
+                    persist_new_plan(record,send=False)
+                else:
+                    records.update_one({'_id': rid}, {'$setOnInsert': record}, upsert=True)
                 saved = records.find_one({'_id': rid})
                 feedback.record_link(case, saved)
                 assignments.queue_record(rid, send=False)
                 flash(CONVERSIONS[kind]+' created and linked. Feedback remains available for follow-up. No email was sent.')
-                if review: return redirect(url_for('feedback.review_confirm',fid=fid,review_id=review['_id']),303)
+                if review: return redirect(review_return(),303)
                 return redirect(nav_url('planning.detail', rid=rid), 303)
             except (ValueError, HierarchyError) as exc:
                 error = str(exc)
         return render('form', title='Create '+CONVERSIONS[kind].lower()+' from feedback', kind=kind,
-                      record=None, values=values, source_feedback=case, feedback_review=review, error=error,
+                      record=None, values=values, source_feedback=case, feedback_review=review, feedback_creation_token=creation_token, error=error,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1))), (400 if error else 200)
 
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
@@ -1109,7 +1132,8 @@ def register_planning(app, db, hierarchy, protected, page):
         if not record.get('archived'): linked_query['archived']=False
         linked = [decorate(r) for r in records.find(linked_query).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
-        return render('detail', title=record['title'], record=record, linked=linked, parent=parent,
+        feedback_links = list(db.feedback_cases.find({'$or':[{'_id':{'$in':list(record.get('feedback_ids',[]))+([record['source_feedback_id']] if record.get('source_feedback_id') else [])}},{'linked_ids':rid}], 'deleted':{'$ne':True}}, {'reference':1})) if can_manage_feedback() else []
+        return render('detail', title=record['title'], record=record, linked=linked, parent=parent, linked_feedback=feedback_links,
                       source_problem=records.find_one({'_id':record.get('source_problem_id'), 'kind':'opportunity'}) if record.get('source_problem_id') else None,
                       plan_timeline=build_timeline(record, linked, list(periods.find()), today()) if record['kind']=='plan' else None)
 

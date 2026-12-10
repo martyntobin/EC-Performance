@@ -34,6 +34,87 @@
     statusForm.elements.status.addEventListener('change', updateStatusButton);
   }
   const investigation = document.querySelector('[data-feedback-investigation]');
+  const links = document.querySelector('[data-feedback-links]');
+  if (links && investigation) {
+    const kind = links.querySelector('[data-work-kind]');
+    const query = links.querySelector('[data-work-search]');
+    const results = links.querySelector('[data-work-results]');
+    const selected = links.querySelector('[data-linked-work]');
+    const message = links.querySelector('[data-work-status]');
+    const create = links.querySelector('[data-create-work]');
+    let linkedIds = new Set(), matches = [], serial = 0, timer, busy = false;
+    function row(record) {
+      const li = document.createElement('li'), detail = document.createElement('div');
+      const a = document.createElement('a'); a.href = record.url;
+      a.textContent = (record.reference || record._id) + ' · ' + record.title;
+      const small = document.createElement('small');
+      small.textContent = record.label + (record.status ? ' · ' + record.status : '') + (record.archived ? ' · Archived' : '');
+      detail.append(a, small); li.append(detail); return li;
+    }
+    function renderMatches() {
+      results.replaceChildren();
+      if (!matches.length) return;
+      const list = document.createElement('ul'); list.className = 'feedback-linked-list';
+      matches.forEach(record => {
+        const li = row(record), button = document.createElement('button');
+        button.type = 'button'; button.className = 'secondary small';
+        button.textContent = linkedIds.has(record._id) ? 'Linked' : '+ Link';
+        button.disabled = busy || linkedIds.has(record._id);
+        button.setAttribute('aria-label', (linkedIds.has(record._id) ? 'Already linked ' : 'Link ') + (record.reference || record.title));
+        button.addEventListener('click', () => changeLink(record, 'link'));
+        li.append(button); list.append(li);
+      }); results.append(list);
+    }
+    function renderLinks(data) {
+      linkedIds = new Set(data.records.map(record => record._id));
+      investigation.elements.revision.value = data.revision;
+      selected.replaceChildren();
+      if (!data.records.length) { const li = document.createElement('li'); li.textContent = 'No work linked yet.'; selected.append(li); }
+      data.records.forEach(record => {
+        const li = row(record);
+        if (record.removable) {
+          const button = document.createElement('button'); button.type = 'button';
+          button.className = 'secondary small'; button.textContent = 'Remove link';
+          button.setAttribute('aria-label','Remove link to '+(record.reference || record.title));
+          button.addEventListener('click', () => changeLink(record, 'unlink')); li.append(button);
+        }
+        selected.append(li);
+      }); renderMatches();
+    }
+    async function json(url, options = {}) {
+      const response = await fetch(url, {...options, credentials:'same-origin', headers:{Accept:'application/json', ...(options.headers || {})}});
+      if (!response.headers.get('content-type')?.includes('application/json')) throw Error('The page could not be updated. Reload and check your sign-in.');
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || 'The change could not be saved. Refresh and try again.');
+      return data;
+    }
+    async function changeLink(record, action) {
+      if (busy) return; busy = true; create.disabled = true; renderMatches();
+      message.textContent = action==='link' ? 'Linking record…' : 'Removing link…';
+      try {
+        const body = new URLSearchParams({csrf_token:investigation.elements.csrf_token.value,record_id:record._id,action});
+        renderLinks(await json(links.dataset.linksUrl,{method:'POST',body}));
+        message.textContent = (record.reference || record.title) + (action==='link' ? ' linked.' : ' unlinked.');
+      } catch (error) { message.textContent = error.message; }
+      finally { busy = false; create.disabled = false; renderMatches(); }
+    }
+    async function search() {
+      const current = ++serial, url = new URL(links.dataset.searchUrl,location.origin);
+      url.searchParams.set('kind',kind.value); url.searchParams.set('q',query.value);
+      message.textContent = 'Searching…';
+      try {
+        const data = await json(url);
+        if (current !== serial) return;
+        matches = data.records; renderMatches();
+        message.textContent = data.more ? 'Showing 20 matches. Refine your search to see others.' : matches.length ? 'Select + Link to associate a record.' : 'No matching records. Refine your search or create a new record.';
+      } catch (error) { if (current===serial) message.textContent=error.message; }
+    }
+    links.querySelector('[data-search-work]').addEventListener('click',search);
+    query.addEventListener('keydown', event => { if (event.key==='Enter') {event.preventDefault();search();} });
+    query.addEventListener('input', () => {clearTimeout(timer);timer=setTimeout(search,300);});
+    kind.addEventListener('change', () => {create.value=kind.value;create.textContent='+ Create new '+kind.selectedOptions[0].textContent.toLowerCase();search();});
+    json(links.dataset.linksUrl).then(renderLinks).catch(error=>{message.textContent=error.message;});
+  }
   if (investigation) {
     function updateInvestigation() {
       const closing = investigation.elements.disposition.value === 'close';

@@ -1,5 +1,5 @@
 <aside class="source-summary">
-  {% if feedback_review %}<p>Review outcome: create this record, then confirm the review. <a href="{{ url_for('feedback.review',fid=source_feedback._id,draft=feedback_review._id) }}">Back to review questions</a></p>{% endif %}
+  {% if feedback_review %}<p>Create this record, then return to the review to add more links or finish. <a href="{{ url_for('feedback.review',fid=source_feedback._id,draft=feedback_review._id) }}">Back to review questions</a></p>{% endif %}
   <p>From <a href="{{ url_for('feedback.detail',fid=source_feedback._id) }}">{{ source_feedback.reference }} · {{ source_feedback.title }}</a>.</p>
   <p class="muted">Submitted by {{ source_feedback.name or ('Name not provided' if source_feedback.email else 'Anonymous submitter') }}{% if source_feedback.organisation %} · {{ source_feedback.organisation }}{% endif %}{% if source_feedback.get('location_detail') or source_feedback.get('location') %} · {{ source_feedback.get('location_detail') or source_feedback.get('location') }}{% endif %}</p>
   <p class="muted">Check the copied details before saving. The new record is visible to approved planning users; the submitter’s contact details and private conversation stay in Feedback. Add the assessment and ownership needed for this record.</p>

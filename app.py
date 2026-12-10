@@ -116,7 +116,7 @@ def create_app(config=None, database=None):
     def feedback_upload_limits():
         # Run before CSRFProtect reads multipart data. Other forms retain their
         # existing small request limit; only feedback accepts file uploads.
-        upload_endpoint = (request.endpoint in ('feedback.submit', 'feedback.track') and app.config.get('FEEDBACK_PUBLIC_ENABLED')) or request.endpoint in ('feedback.review', 'feedback.prepare_reply')
+        upload_endpoint = (request.endpoint in ('feedback.submit', 'feedback.track') and app.config.get('FEEDBACK_PUBLIC_ENABLED')) or request.endpoint in ('feedback.review', 'feedback.prepare_reply', 'feedback.manual')
         if request.method == 'POST' and upload_endpoint:
             from feedback_attachments import MAX_REQUEST_BYTES
             request.max_content_length = MAX_REQUEST_BYTES
