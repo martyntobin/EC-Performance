@@ -48,6 +48,114 @@ def submit(app, db, **data):
     return c, db.feedback_cases.find_one({'_id': token})
 
 
+def assign_region(admin, db, case, area):
+    response=post(admin,'/planning/feedback/'+case['_id'],
+        {'revision':case['revision'],'action':'status','status':case['status'],'ldg_area':area})
+    assert response.status_code==303, response.text
+    return db.feedback_cases.find_one({'_id':case['_id']})
+
+
+@pytest.mark.parametrize('failure',['missing-referrer','cross-origin','expired-token','lost-cookie','replaced-form'])
+def test_rejected_https_submission_preserves_entries_for_explicit_retry(env,monkeypatch,failure):
+    from itsdangerous import URLSafeTimedSerializer
+    from itsdangerous.timed import TimestampSigner
+    import time
+    app,db=env
+    app.config.update(FEEDBACK_PUBLIC_ENABLED=True,FEEDBACK_BASE_URL=PUBLIC)
+    client=app.test_client();page=public_get(client)
+    assert page.headers['Referrer-Policy']=='same-origin'
+    assert '<meta name="referrer" content="same-origin">' in page.text
+    csrf=re.search(rb'name="csrf_token" value="([^"]+)"',page.data)[1].decode()
+    token=re.search(rb'name="submission" value="([^"]+)"',page.data)[1].decode()
+    headers={'Referer':PUBLIC+'/feedback'}
+    if failure=='missing-referrer':
+        headers={}
+    elif failure=='cross-origin':
+        headers={'Referer':'https://untrusted.example/feedback'}
+    elif failure=='expired-token':
+        serializer=URLSafeTimedSerializer(app.secret_key,salt='wtf-csrf-token')
+        raw=serializer.loads(csrf)
+        with monkeypatch.context() as clock:
+            clock.setattr(TimestampSigner,'get_timestamp',lambda self:int(time.time())-15000)
+            csrf=serializer.dumps(raw)
+    elif failure=='lost-cookie':
+        client.delete_cookie('ec_planning',domain='feedback.test')
+    else:
+        token='old-form-token'
+    data={'csrf_token':csrf,'submission':token,'name':'Fixture user','email':'fixture@example.com',
+          'response_requested':'yes','title':'Keep my title','body':'Keep my detailed feedback <script>unsafe()</script>',
+          'location_mode':'manual','location_detail':'Retain this pin','location_latitude':'54.02',
+          'location_longitude':'-1.1',**rows(*PAIRS)}
+    failed=client.post('/feedback',data=data,base_url=PUBLIC,headers=headers)
+    assert failed.status_code==400
+    assert db.feedback_cases.count_documents({})==0
+    assert 'Your feedback has not been submitted' in failed.text
+    assert 'Keep my title' in failed.text and 'Keep my detailed feedback' in failed.text
+    assert '<script>unsafe()</script>' not in failed.text
+    assert 'Retain this pin' in failed.text and 'value="54.02"' in failed.text
+    assert failed.text.count('value="1S11"')==2
+    assert failed.text.count('value="org-crosscountry" data-toc-code="XC" selected')==2
+    assert 'href="/login"' not in failed.text
+    # Recovery only refreshes the form; a further, valid user submission is required.
+    data.update(csrf_token=re.search(rb'name="csrf_token" value="([^"]+)"',failed.data)[1].decode(),
+                submission=re.search(rb'name="submission" value="([^"]+)"',failed.data)[1].decode())
+    saved=client.post('/feedback',data=data,base_url=PUBLIC,headers={'Referer':PUBLIC+'/feedback'})
+    assert saved.status_code==303 and db.feedback_cases.count_documents({})==1
+    assert db.feedback_cases.find_one({})['body']==data['body']
+    assert client.post('/feedback',data=data,base_url=PUBLIC,headers={'Referer':PUBLIC+'/feedback'}).status_code==303
+    assert db.feedback_cases.count_documents({})==1
+
+
+def test_public_form_is_simplified_and_cannot_assign_internal_region(env):
+    app,db=env; admin=owner(app)
+    client,case=submit(app,db,organisation='Forged organisation',ldg_area='Scotland')
+    page=public_get(client).text
+    assert 'name="organisation"' not in page and 'name="ldg_area"' not in page
+    assert 'Performance Region' not in page
+    assert page.index('name="name"') < page.index('name="response_requested"') < page.index('name="email"')
+    assert 'name="title"' in page and 'data-headcode-editor' in page
+    assert case['ldg_area']=='' and case['organisation']==''
+    case=assign_region(admin,db,case,'Scotland')
+    assert case['ldg_area']=='Scotland'
+    assert 'Performance Region' not in public_get(client,'/feedback/track').text
+    assert 'Scotland (' in get(admin,'/planning/feedback/'+case['_id']).text
+
+
+def test_feedback_region_assignment_is_validated_audited_and_revision_checked(env):
+    from performance_regions import DEFAULT_REGIONS
+    app,db=env; admin=owner(app)
+    _,case=submit(app,db)
+    regions=[{**r} for r in DEFAULT_REGIONS]
+    regions[0].update(name='Southern Region',boundaries='London to boundary marker')
+    db.planning_settings.update_one({'_id':'performance-regions'}, {'$set':{'values':regions}},upsert=True)
+    path='/planning/feedback/'+case['_id']
+    assert 'Southern Region (London to boundary marker)' in get(admin,path).text
+    original_revision=case['revision']
+    case=assign_region(admin,db,case,regions[0]['key'])
+    event=case['history'][-1]
+    assert event['before']=={'ldg_area':''} and event['after']=={'ldg_area':regions[0]['key']}
+    assert 'Unassigned → Southern Region (London to boundary marker)' in event['detail']
+    assert event['by']!='submitter' and case['status']=='Received'
+    form={'revision':case['revision'],'action':'status','status':case['status'],'ldg_area':'Scotland'}
+    assert post(admin,path,{**form,'revision':original_revision}).status_code==409
+    invalid=post(admin,path,{**form,'ldg_area':'invalid-region'})
+    assert invalid.status_code==400 and 'Choose a valid Performance Region' in invalid.text
+    assert db.feedback_cases.find_one({'_id':case['_id']})['ldg_area']==regions[0]['key']
+    case=assign_region(admin,db,case,'Scotland')
+    assert case['history'][-1]['before']=={'ldg_area':regions[0]['key']}
+    # Existing forms without this new field retain the region.
+    assert post(admin,path,{'revision':case['revision'],'action':'status','status':'Acknowledged'}).status_code==303
+    case=db.feedback_cases.find_one({'_id':case['_id']})
+    assert case['ldg_area']=='Scotland'
+    case=assign_region(admin,db,case,'')
+    assert case['ldg_area']=='' and case['history'][-1]['after']=={'ldg_area':''}
+    assert 'Scotland (Berwick upon Tweed and north) → Unassigned' in case['history'][-1]['detail']
+    # General portal access is not enough to manage feedback regions.
+    member,user=request_member(app,db);activate(member,issue(admin,user['_id']))
+    assert post(member,path,{'revision':case['revision'],'action':'status','status':'Received','ldg_area':'Scotland'},form='/workspace').status_code==403
+    assert db.feedback_cases.find_one({'_id':case['_id']})['ldg_area']==''
+
+
 def test_public_submission_private_conversation_and_host_isolation(env, monkeypatch):
     app, db = env
     send = Mock(side_effect=AssertionError('No automatic emails'))
@@ -55,7 +163,7 @@ def test_public_submission_private_conversation_and_host_isolation(env, monkeypa
     c, case = submit(app, db)
     assert case['status']=='Received' and case['reference']=='F0001'
     page = public_get(c,'/feedback/track')
-    assert b'Fixture evidence' in page.data and page.headers['Referrer-Policy']=='no-referrer'
+    assert b'Fixture evidence' in page.data and page.headers['Referrer-Policy']=='same-origin'
     assert b'/planning/plan' not in page.data
     assert public_get(c,'/').location == '/feedback'
     for path in ['/login','/register','/setup','/planning/feedback','/workspace','/planning/plan']:
@@ -143,7 +251,7 @@ def test_public_rail_catalogue_matches_portal_without_exposing_records(env):
     assert response.status_code==200
     assert response.json==get(admin,'/planning/rail-locations?q=York').json
     assert b'confidential' not in response.data
-    assert response.headers['Referrer-Policy']=='no-referrer'
+    assert response.headers['Referrer-Policy']=='same-origin'
     assert public_get(client,'/planning/rail-locations?q=York').status_code==404
     page=public_get(client).text
     assert 'data-search-url="/feedback/rail-locations"' in page
@@ -158,6 +266,7 @@ def test_feedback_uses_trusted_location_and_mixed_operator_pairs(env,location):
     app,db=env; admin=owner(app)
     client,case=submit(app,db,**location,ldg_area='Scotland',
                        **rows(('1s11','org-lner'),*PAIRS))
+    case=assign_region(admin,db,case,'Scotland')
     assert [(r['headcode'],r['operator_id']) for r in case['headcode_services']]==PAIRS
     assert case['headcode_operator_id']==''
     assert case['headcodes']==['1S11','1V50']
@@ -169,17 +278,17 @@ def test_feedback_uses_trusted_location_and_mixed_operator_pairs(env,location):
         assert case['location_latitude']==54.02 and case['location_longitude']==-1.1
     for response in [public_get(client,'/feedback/track'),get(admin,'/planning/feedback/'+case['_id'])]:
         assert case['location_detail'] in response.text
-        assert 'Scotland (' in response.text
         assert '1S11 · ' in response.text and '1V50 · ' in response.text
         assert 'title="London North Eastern Railway (LNER)"' in response.text
         assert 'title="CrossCountry"' in response.text
+    assert 'Scotland (' in get(admin,'/planning/feedback/'+case['_id']).text
+    assert 'Scotland (' not in public_get(client,'/feedback/track').text
 
 
 @pytest.mark.parametrize('invalid',[
     {'location_mode':'catalogue','location_id':'nonexistent'},
     {'location_mode':'manual','location_detail':'York','location_latitude':'NaN','location_longitude':'-1'},
     {'location_mode':'manual','location_detail':'York','location_latitude':'48','location_longitude':'-1'},
-    {'ldg_area':'invented-region'},
     rows(('BAD','org-lner')),
     rows(('1S11','unknown-operator')),
     rows(*[('1S11','org-lner')]*31),
@@ -276,6 +385,7 @@ def test_status_notes_private_link_revocation_and_new_details(env):
 def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,kind,location,monkeypatch):
     app,db=env; admin=owner(app)
     _,case=submit(app,db,**location,ldg_area='Scotland',**rows(*PAIRS))
+    case=assign_region(admin,db,case,'Scotland')
     monkeypatch.setattr(app.extensions['assignments'],'send',Mock(side_effect=AssertionError('No assignment emails')))
     path='/planning/feedback/'+case['_id']+'/create/'+kind
     form=get(admin,path).text

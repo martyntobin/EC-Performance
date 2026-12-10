@@ -1,6 +1,7 @@
-{% if feedback_location.get('ldg_area') or feedback_location.get('location_detail') or feedback_location.headcode_services %}
+{% set visible_region=show_performance_region|default(true) and feedback_location.get('ldg_area') %}
+{% if visible_region or feedback_location.get('location_detail') or feedback_location.headcode_services %}
 <dl class="feedback-geography">
-{% if feedback_location.get('ldg_area') %}<div><dt>Performance Region</dt><dd>{{ feedback_regions.get(feedback_location.ldg_area,feedback_location.ldg_area) }}</dd></div>{% endif %}
+{% if visible_region %}<div><dt>Performance Region</dt><dd>{{ feedback_regions.get(feedback_location.ldg_area,feedback_location.ldg_area) }}</dd></div>{% endif %}
 {% if feedback_location.get('location_detail') %}<div><dt>Specific location</dt><dd>{{ feedback_location.location_detail }}{% if feedback_location.get('location_id') %} · {{ feedback_location.location_id }}{% endif %}{% if feedback_location.get('location_mode')=='manual' and feedback_location.get('location_latitude') is not none %}<small>Map pin recorded</small>{% endif %}</dd></div>{% endif %}
 {% if feedback_location.headcode_services %}<div><dt>Headcodes and operators</dt><dd>{% with record=feedback_location %}{% include 'headcode_summary.html' %}{% endwith %}</dd></div>{% endif %}
 </dl>

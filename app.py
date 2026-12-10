@@ -151,7 +151,9 @@ def create_app(config=None, database=None):
             "public, max-age=3600" if request.endpoint == "static" else "no-store"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer" if request.endpoint in PUBLIC_ENDPOINTS else "same-origin"
+        # HTTPS CSRF protection verifies same-origin form submissions. External
+        # navigation does not receive the feedback page's referrer.
+        response.headers["Referrer-Policy"] = "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://tile.openstreetmap.org; "
@@ -682,6 +684,8 @@ def create_app(config=None, database=None):
 
     @app.errorhandler(CSRFError)
     def csrf_error(error):
+        if request.endpoint == 'feedback.submit' and app.config.get('FEEDBACK_PUBLIC_ENABLED'):
+            return recover_feedback_submission()
         return (
             page(
                 "problem",
@@ -722,7 +726,7 @@ def create_app(config=None, database=None):
 
         app.register_error_handler(code, handler)
     register_navigation(app, database)
-    register_feedback(app, database, protected, page, visitor_limit, throttle)
+    recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     register_security_history(app, database, protected, page)

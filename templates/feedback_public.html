@@ -2,7 +2,7 @@
 {% macro input(name,label,type='text',required=false,value='',maxlen=200,contact=false) %}<label class="field" {% if contact %}data-feedback-contact{% endif %}><span {% if contact %}data-contact-label="{{ label }}"{% endif %}>{{ label }}{{ ' *' if required else ' (optional)' }}</span><input name="{{ name }}" type="{{ type }}" maxlength="{{ maxlen }}" value="{{ request.form.get(name,value) }}" {% if required %}required{% endif %}></label>{% endmacro %}
 <!DOCTYPE html><html lang="en-GB"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>Performance feedback · East Coast</title>
 <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='2') }}">
@@ -19,12 +19,13 @@
 <h1>Tell us what you’re seeing</h1><p class="intro">Share an issue, an idea or an observation with the East Coast performance team.</p>
 <form method="post" class="stack">{{ csrf() }}<input type="hidden" name="submission" value="{{ submission }}">
 {% set response_requested=request.form.get('response_requested')=='yes' %}
+<div class="feedback-pair"><div class="stack">
+{{ input('name','Your name',maxlen=120,required=response_requested,contact=true) }}
 <label class="check"><input type="checkbox" name="response_requested" value="yes" data-response-requested aria-describedby="response-help" {% if response_requested %}checked{% endif %}> I would like a response</label>
+</div>{{ input('email','Email address',type='email',maxlen=254,required=response_requested,contact=true) }}</div>
 <p class="muted" id="response-help">You can submit anonymously. If you would like a response, provide your name and email address. Replies are shared through your private conversation link in this system.</p>
-<div class="feedback-pair">{{ input('name','Your name',maxlen=120,required=response_requested,contact=true) }}{{ input('email','Email address',type='email',maxlen=254,required=response_requested,contact=true) }}</div>
 {{ input('title','Subject',required=true) }}
 <label class="field"><span>Your feedback *</span><textarea name="body" rows="7" maxlength="5000" required placeholder="What happened or could be improved? Include dates, train headcodes or examples where useful.">{{ request.form.get('body','') }}</textarea></label>
-{{ input('organisation','Organisation',maxlen=150) }}
 {% include 'location_fields.html' %}
 <div class="feedback-trap" aria-hidden="true"><label>Leave this blank<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <p class="muted">Your feedback and any contact details you choose to provide are available to authorised performance staff. Relevant details may be copied into a planning record for follow-up. Keep unnecessary personal information out of your message.</p>

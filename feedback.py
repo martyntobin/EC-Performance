@@ -142,24 +142,24 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         if kwargs.get('case'):
             kwargs.update(geography_context(kwargs['case']))
         return page('feedback', title=kwargs.pop('title', 'Feedback'), feedback_screen=screen,
-                    statuses=STATUSES, conversion_types=CONVERSIONS,
+                    statuses=STATUSES, conversion_types=CONVERSIONS, ldg_areas=LDG_AREAS,
                     email_ready=feedback_mail.ready(app.config) and bool(kwargs.get('case', {}).get('email')),
                     submitter_name=submitter_name, **kwargs)
 
     def public_page(screen, **kwargs):
+        kwargs['show_performance_region'] = False
         if screen == 'form':
-            kwargs.update(values=request.form, ldg_areas=LDG_AREAS, region_labels=region_labels(db),
+            kwargs.update(values=request.form,
                 headcode_form_rows=form_rows,
                 headcode_operators=[operator_metadata(u) for u in db.org_units.find(
                     {'kind': 'organisation', 'active': True}, {'name': 1, 'active': 1}).sort('name', 1)],
                 location_search_url=url_for('feedback.rail_location_search'),
                 location_help_text='Search the GB rail directory and select a location, or add a manual location / map pin. Leave blank if it does not apply.',
-                region_empty_label='Select a region (optional)',
                 headcode_help_text='Add one headcode and its train operator per row. Selected operators show their TOC code. Leave blank if it does not apply.')
         elif kwargs.get('case'):
             kwargs.update(geography_context(kwargs['case']))
         response = app.make_response(render_template('feedback_public.html', screen=screen, **kwargs))
-        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['X-Robots-Tag'] = 'noindex, nofollow'
         return response
 
@@ -168,6 +168,15 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         units = {u['_id']: u for u in db.org_units.find({'kind': 'organisation'}, {'name': 1})}
         return {'feedback_location': {**values, **decorate_services(values, units)},
                 'feedback_regions': region_labels(db)}
+
+    def recover_submission():
+        # A rejected POST must never save a case. Re-render the submitted values
+        # with fresh form credentials so the user can review and submit again.
+        visitor_limit('feedback-form-refresh', 30)
+        token = session.get('feedback_submission') or uuid.uuid4().hex
+        session['feedback_submission'] = token
+        return public_page('form', submission=token,
+            error='Your feedback has not been submitted. The form has been refreshed and your entries are still below. Please check them and press Submit feedback again.'), 400
 
     @bp.get('/feedback/rail-locations')
     def rail_location_search():
@@ -189,7 +198,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             if request.form.get('website'):
                 abort(400)
             if request.form.get('submission') != token:
-                abort(400)
+                return recover_submission()
             try:
                 response_requested = request.form.get('response_requested') == 'yes'
                 name = request.form.get('name', '').strip()
@@ -206,16 +215,13 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 data = {'name': name, 'email': email, 'response_requested': response_requested,
                         'title': required(request.form, 'title', 'Subject', 200),
                         'body': required(request.form, 'body', 'Feedback', 5000),
-                        'organisation': request.form.get('organisation', '').strip()[:150]}
+                        'organisation': '', 'ldg_area': ''}
                 location_form = request.form.copy()
                 if 'location_mode' not in location_form and location_form.get('location'):
                     # A form opened before this release can still be submitted.
                     location_form['location_mode'] = 'manual'
                     location_form['location_detail'] = location_form['location']
-                area = request.form.get('ldg_area', '')
-                if area and area not in LDG_AREAS:
-                    raise ValueError('Choose a valid Performance Region.')
-                data.update(ldg_area=area, **location_payload(location_form),
+                data.update(**location_payload(location_form),
                             **service_payload(request.form, {}, db.org_units))
                 existing = service.cases.find_one({'_id': token})
                 if not existing:
@@ -318,12 +324,23 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     assignee = request.form.get('assigned_to', '')
                     person = db.users.find_one({'_id': ObjectId(assignee), 'status': 'active'}) if ObjectId.is_valid(assignee) else None
                     if assignee and (not person or not can_manage(person)): raise ValueError('Choose a feedback manager.')
+                    area = request.form.get('ldg_area', case.get('ldg_area', '')).strip()
+                    if area and area not in LDG_AREAS:
+                        raise ValueError('Choose a valid Performance Region.')
                     note = request.form.get('note', '').strip()
                     if len(note)>2000: raise ValueError('Keep the review note within 2,000 characters.')
                     if status == 'Reviewed' and case['status'] != status and not note:
                         raise ValueError('Add a review outcome before marking this feedback Reviewed.')
                     detail = f"{case['status']} → {status}. Manager: {person['name'] if person else 'Unassigned'}. {note}"
-                    service.update(case, {'status': status, 'assigned_to': assignee, 'new_details': False}, service.event('Status / review updated', detail))
+                    previous_area = case.get('ldg_area', '')
+                    if area != previous_area:
+                        labels = region_labels(db)
+                        detail += f" Performance Region: {labels.get(previous_area, previous_area or 'Unassigned')} → {labels.get(area, area or 'Unassigned')}."
+                    event = service.event('Status / review updated', detail)
+                    if area != previous_area:
+                        event.update(before={'ldg_area': previous_area}, after={'ldg_area': area})
+                    service.update(case, {'status': status, 'assigned_to': assignee, 'ldg_area': area,
+                                          'new_details': False}, event)
                 elif action == 'note':
                     body = required(request.form, 'body', 'Internal note', 5000)
                     service.update(case, {}, service.event('Internal note', body))
@@ -404,3 +421,4 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                           people=list(db.users.find({'status': 'active', 'role': {'$in': ['member','admin']}}, {'name':1,'email':1,'owner':1,'performance_feedback_approval':1}).sort('name', 1)))
 
     app.register_blueprint(bp)
+    return recover_submission
