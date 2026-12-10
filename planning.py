@@ -413,7 +413,7 @@ def register_planning(app, db, hierarchy, protected, page):
         if not ids or len(ids)>25 or any(not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', rid) for rid in ids):
             abort(400)
         source=list(records.find({'_id':{'$in':ids},'archived':False,
-            'kind':{'$in':['plan','risk','action','opportunity']}}, SUMMARY_EXCLUSIONS))
+            'kind':{'$in':['plan','risk','opportunity']}}, SUMMARY_EXCLUSIONS))
         loaded=load_summary_data(db, source)
         config=rules()
         items=[]
@@ -436,7 +436,7 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.get('/planning/route-overview')
     @protected
     def route_overview():
-        types={'plan':'Plans','risk':'Risks','action':'Actions','opportunity':'Problem statements'}
+        types={'plan':'Plans','risk':'Risks','opportunity':'Problem statements'}
         config=rules()
         source=list(records.find({'archived':False,'kind':{'$in':list(types)}}, SUMMARY_EXCLUSIONS))
         loaded=load_summary_data(db, source)
@@ -452,7 +452,9 @@ def register_planning(app, db, hierarchy, protected, page):
         models=sorted({r['system_model_name'] for r in items})
         filters={k:request.args.get(k,'').strip()[:200] for k in ('area','type','status','model','rag','q','headcode','headcode_operator')}
         selected_types=request.args.getlist('types') if request.args.get('types_set')=='1' else ([filters['type']] if filters['type'] else list(types))
-        if not set(selected_types)<=set(types): abort(400)
+        # Older bookmarks may still request actions; omit that retired map type.
+        if not set(selected_types)<=set(types)|{'action'}: abort(400)
+        selected_types=[kind for kind in selected_types if kind in types]
         if filters['area'] and filters['area'] not in (*LDG_AREAS,UNKNOWN_AREA): abort(400)
         filtered=[]
         for r in items:

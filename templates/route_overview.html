@@ -1,4 +1,4 @@
-<p class="intro">Explore plans, risks, actions and problem statements{% if 'feedback' in route_types %}, plus feedback{% endif %} by location or headcode.</p>
+<p class="intro">Explore plans, risks and problem statements{% if 'feedback' in route_types %}, plus feedback{% endif %} by location or headcode.</p>
 <form class="scope-filters route-filters" method="get">
 {% for key,label,options in [('area','Performance Region',route_areas),('status','Status',route_statuses),('model','System Performance Model',route_models),('rag','RAG',['Green','Amber','Red','Complete','Not scored','Not applicable'])] %}
 <label class="field"><span>{{ label }}</span><select name="{{ key }}"><option value="">All {{ 'categories' if key=='model' else 'ratings' if key=='rag' else 'regions' if key=='area' else 'statuses' }}</option>{% for option in options %}<option value="{{ option }}" {% if route_filters[key]==option %}selected{% endif %}>{{ region_labels.get(option,option) if key=='area' else option }}</option>{% endfor %}</select></label>{% endfor %}
@@ -20,7 +20,7 @@
 <button type="button" class="secondary" data-show-unmapped>View records without map pins</button>
 <section data-unmapped-panel hidden aria-label="Records without map pins"><h2>Records without map pins</h2><div data-unmapped-records></div></section>
 <details class="headcode-register"><summary>Headcodes by operator · {{ headcode_rows|length }} recorded services</summary>
-<p class="muted">Only operators with recorded headcodes appear. Open a headcode to fetch its linked records. Operator is selected separately from the record’s organisation. Unassigned headcodes remain available below.</p>
+<p class="muted">Plans, risks and problem statements{% if 'feedback' in route_types %}, plus feedback{% endif %} are grouped by their recorded headcodes. Only operators with these records appear. Open a headcode to fetch its linked records. Operator is selected separately from the record’s organisation. Unassigned headcodes remain available below.</p>
 <div class="headcode-controls"><label class="field"><span>Find a headcode</span><input type="search" data-headcode-search maxlength="4" placeholder="e.g. 1Y16"></label><label class="check"><input type="checkbox" data-headcode-issues>Only open issues without an active plan</label></div>
 <div class="operator-board">
 {% for column in operator_columns %}<section class="operator-column" data-operator-column="{{ column.id }}"><h3>{{ column.name }}</h3>

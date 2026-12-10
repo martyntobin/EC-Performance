@@ -27,7 +27,7 @@ def test_mixed_operator_records_inherit_and_filter_the_same_pair(env):
     linked_action=action(c,db,'Linked action',plan_id=plan['_id'])
     for code,op in PAIRS:
         page=get(c,f'/planning/route-overview?headcode={code}&headcode_operator={op}')
-        assert record_ids(page)=={r['_id'].encode() for r in (plan,linked_risk,linked_action)}
+        assert record_ids(page)=={r['_id'].encode() for r in (plan,linked_risk)}
     assert record_ids(get(c,'/planning/route-overview?headcode=1V50&headcode_operator=org-lner'))==set()
     assert record_ids(get(c,'/planning/route-overview?headcode=1S11&headcode_operator=_unassigned'))==set()
     board=get(c,'/planning/route-overview').text

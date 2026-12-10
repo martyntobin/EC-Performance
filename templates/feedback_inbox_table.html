@@ -1,0 +1,29 @@
+<div class="table-wrap has-mobile-cards feedback-inbox-wrap">
+  <table class="feedback-inbox-table mobile-card-table" aria-label="Feedback inbox">
+    <colgroup><col class="feedback-subject-col"><col class="feedback-submitter-col"><col class="feedback-status-col"><col class="feedback-owner-col"><col class="feedback-date-col"></colgroup>
+    <thead><tr><th scope="col">Feedback</th><th scope="col">Submitted by</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Updated</th></tr></thead>
+    <tbody>
+      {% for c in cases %}
+      <tr>
+        <td data-label="Feedback">
+          <div class="feedback-cell-stack">
+            <span class="feedback-table-reference">{{ c.reference }}</span>
+            <a class="feedback-table-subject" href="{{ url_for('feedback.detail',fid=c._id) }}">{{ c.title }}</a>
+            {% if c.new_details %}<small class="feedback-new">New details received</small>{% endif %}
+          </div>
+        </td>
+        <td data-label="Submitted by">
+          <div class="feedback-cell-stack">
+            <span>{{ submitter_name(c) }}</span>
+            {% if c.organisation %}<small>{{ c.organisation }}</small>{% endif %}
+            <small>{{ 'Response requested' if c.get('response_requested',false) else 'Response not requested' }}</small>
+          </div>
+        </td>
+        <td data-label="Status"><span class="feedback-status-badge" data-status="{{ c.status }}">{{ c.status }}</span></td>
+        <td data-label="Owner">{{ names.get(c.assigned_to,'Unassigned') }}</td>
+        <td data-label="Updated"><time datetime="{{ c.updated.strftime('%Y-%m-%d') }}">{{ c.updated.strftime('%d %b %Y') }}</time></td>
+      </tr>
+      {% else %}<tr><td colspan="5" class="empty-cell">No feedback matches this view.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>

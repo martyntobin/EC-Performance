@@ -57,7 +57,7 @@ def test_map_search_requires_access_and_escapes_queries(env):
     assert get(client,'/planning/rail-locations?q=%3Cscript%3E').json['locations']==[]
 
 
-def test_map_includes_actions_unlocated_records_and_type_toggles(env,monkeypatch):
+def test_map_excludes_actions_but_keeps_unlocated_records_and_type_toggles(env,monkeypatch):
     import planning
     monkeypatch.setattr(planning,'today',lambda:date(2026,12,9))
     app,db=env;client=owner(app)
@@ -67,17 +67,22 @@ def test_map_includes_actions_unlocated_records_and_type_toggles(env,monkeypatch
     standalone=action(client,db,'Standalone action',location_mode='manual',location_detail='Manual pin',location_latitude='54',location_longitude='-1',headcodes='1E01')
     unlocated=create(client,db,'opportunity',**{**DATA,'headcodes':'1Y16','location_detail':'No known coordinates'})
     response=get(client,'/planning/route-overview')
-    assert record_ids(response)=={r['_id'].encode() for r in (plan,linked_risk,linked_action,standalone,unlocated)}
+    assert record_ids(response)=={r['_id'].encode() for r in (plan,linked_risk,unlocated)}
+    assert 'data-type-count="action"' not in response.text
+    assert linked_action['_id'] not in response.text and standalone['_id'] not in response.text
     data={r['id']:r for r in map_data(response)}
-    for r in (plan,linked_risk,linked_action): assert data[r['_id']]['lat']==catalogue()['YORK']['lat']
-    assert data[unlocated['_id']]['lat'] is None and data[standalone['_id']]['lat']==54
+    for r in (plan,linked_risk): assert data[r['_id']]['lat']==catalogue()['YORK']['lat']
+    assert data[unlocated['_id']]['lat'] is None
     selected=get(client,'/planning/route-overview?types_set=1&types=risk&types=action')
-    assert record_ids(selected)=={r['_id'].encode() for r in (linked_risk,linked_action,standalone)}
+    assert record_ids(selected)=={linked_risk['_id'].encode()}
     assert not record_ids(get(client,'/planning/route-overview?types_set=1'))
     assert get(client,'/planning/route-overview?types_set=1&types=bad').status_code==400
-    assert record_ids(get(client,'/planning/route-overview?headcode=1E01'))=={standalone['_id'].encode()}
-    # All four kinds remain available for client-side toggling; no precise position is fabricated.
-    assert len(map_data(selected))==5
+    assert not record_ids(get(client,'/planning/route-overview?headcode=1E01'))
+    assert not record_ids(get(client,'/planning/route-overview?type=action'))
+    # Remaining kinds support client-side toggling; actions are excluded from all map data.
+    assert len(map_data(selected))==3
+    assert get(client,'/planning/route-records?id='+standalone['_id']).json['records']==[]
+    assert standalone['title'] in get(client,'/planning/action?view=all').text
     exported={r['_id']:r for r in reporting_data(db)['records']}
     assert exported[linked_action['_id']]['map_latitude']==catalogue()['YORK']['lat']
     assert exported[plan['_id']]['performance_region'].startswith('North (')

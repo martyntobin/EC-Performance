@@ -65,6 +65,7 @@ def test_batch_details_match_existing_calculations_and_reflect_edits(env,monkeyp
     ids=[plan['_id'],r['_id'],a['_id']]
     uri='/planning/route-records?'+urlencode([('id',i) for i in ids])
     batched=get(c,uri).json
+    assert [item['id'] for item in batched['records']]==[plan['_id'],r['_id']]
     with monkeypatch.context() as scoped:
         scoped.setattr(planning,'load_summary_data',lambda *_:None)
         assert get(c,uri).json==batched
@@ -76,7 +77,7 @@ def test_batch_details_match_existing_calculations_and_reflect_edits(env,monkeyp
     # Archived parent remains available for inherited geography but is not displayed itself.
     db.planning_records.update_one({'_id':plan['_id']},{'$set':{'archived':True}})
     data={r['id']:r for r in map_data(get(c,'/planning/route-overview'))}
-    assert plan['_id'] not in data and data[a['_id']]['lat']==53.958279
+    assert plan['_id'] not in data and a['_id'] not in data and data[r['_id']]['lat']==53.958279
 
 
 def test_headcode_operators_are_explicit_inherited_audited_and_separate(env):
@@ -86,10 +87,13 @@ def test_headcode_operators_are_explicit_inherited_audited_and_separate(env):
     separate=action(c,db,'Other operator same headcode',headcodes='1Y16',headcode_operator_id='org-crosscountry')
     unassigned=action(c,db,'Operator unknown',headcodes='1Y16')
     response=get(c,'/planning/route-overview')
-    assert response.text.count('data-operator-column=')==3
+    assert response.text.count('data-operator-column=')==1
+    board=response.text.split('<details class="headcode-register">',1)[1]
+    assert separate['_id'] not in board and unassigned['_id'] not in board
+    assert plan['_id'] in board and linked['_id'] in board
     filtered=get(c,'/planning/route-overview?headcode=1Y16&headcode_operator=org-lner')
     assert record_ids(filtered)=={r['_id'].encode() for r in (plan,linked)}
-    assert record_ids(get(c,'/planning/route-overview?headcode=1Y16&headcode_operator=_unassigned'))=={unassigned['_id'].encode()}
+    assert not record_ids(get(c,'/planning/route-overview?headcode=1Y16&headcode_operator=_unassigned'))
     data={r['_id']:r for r in reporting_data(db)['records']}
     assert data[linked['_id']]['headcode_operator_name']=='LNER'
     url='/planning/record/'+plan['_id']+'/edit'
