@@ -1,0 +1,7 @@
+<div class="feedback-upload">
+  <label class="field"><span>Attachments (optional)</span><input type="file" name="attachments" multiple accept="{{ attachment_accept }}" aria-describedby="attachment-help attachment-selection" data-feedback-files></label>
+  <p class="muted" id="attachment-help">{{ attachment_help }}</p>
+  <ul id="attachment-selection" class="feedback-file-selection" aria-live="polite" data-feedback-file-list></ul>
+  <button type="button" class="secondary small" data-clear-feedback-files hidden>Clear selected files</button>
+  {% if request.method=='POST' and request.files.getlist('attachments')|selectattr('filename')|list %}<p class="feedback-reselect">Please select your attachments again before resubmitting. Your other form entries have been kept.</p>{% endif %}
+</div>

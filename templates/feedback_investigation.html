@@ -1,0 +1,33 @@
+{% if feedback_screen=='investigate' %}
+<p class="intro">Classify the feedback, record what you found and decide the next step.</p>
+<form method="post" enctype="multipart/form-data" class="stack feedback-investigation" data-feedback-investigation data-feedback-response-optin="{{ 'yes' if case.get('response_requested') else 'no' }}">
+{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="review_id" value="{{ review_id }}">
+<label class="field"><span>What type of feedback is it? *</span><select name="category" required><option value="">Select feedback type</option>{% for code,label in categories.items() %}<option value="{{ code }}" {% if values.get('category')==code %}selected{% endif %}>{{ code }} - {{ label }}</option>{% endfor %}</select></label>
+<label class="field"><span>Investigation outcome *</span><select name="outcome" required>{% for code,label in outcomes.items() %}<option value="{{ code }}" {% if values.get('outcome')==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<p class="muted">If you choose an action, risk or problem statement, the next screen collects its details and links it to this feedback.</p>
+<label class="field"><span>Investigation findings / outcome *</span><textarea name="note" rows="4" maxlength="5000" required>{{ values.get('note','') }}</textarea></label>
+<div class="feedback-pair"><label class="field"><span>Next status *</span><select name="next_status" required>{% for status in next_statuses %}<option {% if values.get('next_status')==status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+<label class="field" data-review-disposition><span>After review *</span><select name="disposition"><option value="open" {% if values.get('disposition')!='close' %}selected{% endif %}>Keep open</option><option value="close" {% if values.get('disposition')=='close' %}selected{% endif %}>Close feedback</option></select></label></div>
+{% if review_action %}<label class="check" data-review-completion><input type="checkbox" name="complete_review" value="yes" {% if values.get('complete_review') in [true,'yes'] %}checked{% endif %}> When marking Reviewed, complete review action {{ review_action.reference }} using these findings as its required completion comment.</label>{% endif %}
+<p class="muted">Closing is allowed only when every linked action is complete. Creating another action means the feedback must stay open.</p>
+{% if case.get('response_requested') %}<fieldset data-review-response><legend>Response to the submitter</legend><p>{{ submitter_name(case) }} · {{ case.email }}</p><label class="field"><span>Response *</span><textarea name="response" rows="5" maxlength="5000">{{ values.get('response','') }}</textarea></label>{% include 'feedback_attachment_fields.html' %}<p class="muted">You will preview the response and attachments before confirming whether to send the email.</p></fieldset>{% endif %}
+<div class="actions"><button class="primary">Continue investigation</button><a href="{{ url_for('feedback.detail',fid=case._id) }}">Cancel</a></div>
+</form>
+{% else %}
+<p class="intro">Check the outcome{% if draft.response %}, recipient and response{% endif %} before saving.</p>
+<section class="work-card"><dl class="feedback-review-summary">
+<div><dt>Feedback</dt><dd>{{ case.reference }} · {{ case.title }}</dd></div>
+<div><dt>Type</dt><dd>{{ draft.category }} - {{ categories[draft.category] }}</dd></div>
+<div><dt>Outcome</dt><dd>{{ outcomes[draft.outcome] }}{% if selected %} · <a href="{{ url_for('planning.detail',rid=selected._id) }}">{{ selected.reference }}</a>{% endif %}</dd></div>
+<div><dt>Next status</dt><dd>{{ 'Closed (review complete)' if draft.disposition=='close' else draft.next_status }}</dd></div>
+</dl><p class="prose">{{ draft.note }}</p>
+{% if draft.next_status=='Reviewed' and draft.complete_review and review_action %}<p>Review action {{ review_action.reference }} will be completed with these findings. Other linked actions keep their own status.</p>{% endif %}
+{% if draft.disposition=='close' and blockers %}<p class="alert">Outstanding actions prevent closure: {% for record in blockers %}<a href="{{ url_for('planning.detail',rid=record._id) }}">{{ record.reference or record.title }}</a>{{ ', ' if not loop.last else '.' }}{% endfor %}</p>{% endif %}
+</section>
+{% if draft.response %}<section class="work-card feedback-response-preview"><h2>Response to {{ submitter_name(case) }}</h2><p>{{ case.email }}</p><p class="prose">{{ draft.response }}</p>{{ attachment_list(draft.get('attachments',[]),case._id) }}</section>{% endif %}
+<form method="post" class="stack feedback-investigation">{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}">
+{% if draft.response %}<label class="field"><span>Delivery</span><select name="mode">{% if email_ready %}<option value="email">Send email and save response in Feedback</option>{% endif %}<option value="portal">Save response in Feedback only — no email</option></select></label>{% if not email_ready %}<p class="notice">Email is unavailable. The response will be saved in the submitter’s feedback conversation.</p>{% endif %}{% endif %}
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> I have checked the investigation{% if draft.response %}, recipient, response and attachments{% endif %}.</label>
+<div class="actions"><button class="primary">{{ 'Confirm investigation and response' if draft.response else 'Confirm investigation' }}</button><a href="{{ url_for('feedback.review',fid=case._id,draft=draft._id) }}">Change answers</a><a href="{{ url_for('feedback.detail',fid=case._id) }}">Cancel</a></div>
+</form>
+{% endif %}

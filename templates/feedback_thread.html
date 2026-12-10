@@ -1,3 +1,4 @@
+{% from 'feedback_attachment_list.html' import attachment_list %}
 <div class="feedback-receipt-heading">
   <p class="feedback-reference">{{ case.reference }} <span class="status-chip">{{ case.status }}</span></p>
   <h1>{{ 'Feedback received' if request.args.get('received') else 'Your feedback' }}</h1>
@@ -18,15 +19,16 @@
 <article class="feedback-submission">
   <h2>{{ case.title }}</h2>
   <p class="prose">{{ case.body }}</p>
+  {{ attachment_list(case.get('attachments',[])) }}
   {% include 'feedback_geography.html' %}
 </article>
 {% if messages %}<section class="feedback-updates" aria-labelledby="feedback-updates-title">
   <h2 id="feedback-updates-title">Updates</h2>
-  {% for message in messages %}<article class="feedback-message {{ 'from-team' if message.kind=='reply' else '' }}"><strong>{{ 'Performance team' if message.kind=='reply' else 'You' }}</strong><small>{{ message.created.strftime('%d %b %Y, %H:%M') }} UTC</small><p class="prose">{{ message.body }}</p></article>{% endfor %}
+  {% for message in messages %}<article class="feedback-message {{ 'from-team' if message.kind=='reply' else '' }}"><strong>{{ 'Performance team' if message.kind=='reply' else 'You' }}</strong><small>{{ message.created.strftime('%d %b %Y, %H:%M') }} UTC</small><p class="prose">{{ message.body }}</p>{{ attachment_list(message.get('attachments',[])) }}</article>{% endfor %}
 </section>{% endif %}
 <details class="feedback-add-details" {% if error or request.form.get('body') %}open{% endif %}>
   <summary>Add further details</summary>
-  <form method="post" class="stack">{{ csrf() }}<input type="hidden" name="message_id" value="{{ message_id }}"><label class="field"><span>Add further details</span><textarea name="body" required maxlength="5000" rows="4">{{ request.form.get('body','') }}</textarea></label><button class="primary">Send further details</button></form>
+  <form method="post" enctype="multipart/form-data" class="stack">{{ csrf() }}<input type="hidden" name="message_id" value="{{ message_id }}"><label class="field"><span>Add further details</span><textarea name="body" required maxlength="5000" rows="4">{{ request.form.get('body','') }}</textarea></label>{% include 'feedback_attachment_fields.html' %}<button class="primary">Send further details</button></form>
 </details>
 <form method="post" action="{{ url_for('feedback.leave') }}" class="feedback-leave">{{ csrf() }}<button class="secondary">Done</button></form>
 <form method="post" action="{{ url_for('feedback.unlock') }}" data-feedback-unlock hidden>{{ csrf() }}<input name="token" maxlength="120"></form>

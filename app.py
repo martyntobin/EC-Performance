@@ -112,6 +112,18 @@ def create_app(config=None, database=None):
     limits.create_index("expires", expireAfterSeconds=0)
     if os.environ.get("RENDER"):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
+    @app.before_request
+    def feedback_upload_limits():
+        # Run before CSRFProtect reads multipart data. Other forms retain their
+        # existing small request limit; only feedback accepts file uploads.
+        upload_endpoint = (request.endpoint in ('feedback.submit', 'feedback.track') and app.config.get('FEEDBACK_PUBLIC_ENABLED')) or request.endpoint in ('feedback.review', 'feedback.prepare_reply')
+        if request.method == 'POST' and upload_endpoint:
+            from feedback_attachments import MAX_REQUEST_BYTES
+            request.max_content_length = MAX_REQUEST_BYTES
+            request.max_form_memory_size = 128 * 1024
+            request.max_form_parts = 100
+            if request.mimetype == 'multipart/form-data':
+                visitor_limit('feedback-upload', 12)
     CSRFProtect(app)
 
     @app.before_request

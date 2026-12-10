@@ -1,4 +1,47 @@
 (() => {
+  const filesInput = document.querySelector('[data-feedback-files]');
+  if (filesInput) {
+    const list = document.querySelector('[data-feedback-file-list]');
+    const clear = document.querySelector('[data-clear-feedback-files]');
+    function updateFiles() {
+      const files = Array.from(filesInput.files);
+      let error = '';
+      if (files.length > 5) error = 'Choose no more than 5 files.';
+      else if (files.some(file => file.size > 10 * 1024 * 1024)) error = 'Each attachment must be 10 MB or smaller.';
+      else if (files.reduce((total, file) => total + file.size, 0) > 20 * 1024 * 1024) error = 'Attachments must total 20 MB or less.';
+      filesInput.setCustomValidity(error);
+      list.replaceChildren();
+      files.forEach(file => {
+        const item = document.createElement('li');
+        item.textContent = file.name + ' · ' + (file.size < 1024 * 1024 ? Math.max(1, Math.ceil(file.size / 1024)) + ' KB' : (file.size / (1024 * 1024)).toFixed(1) + ' MB');
+        list.appendChild(item);
+      });
+      clear.hidden = files.length === 0;
+      if (error) filesInput.reportValidity();
+    }
+    filesInput.addEventListener('change', updateFiles);
+    clear.addEventListener('click', () => { filesInput.value = ''; updateFiles(); });
+  }
+  document.querySelector('[data-feedback-back]')?.addEventListener('click', () => history.back());
+  const investigation = document.querySelector('[data-feedback-investigation]');
+  if (investigation) {
+    function updateInvestigation() {
+      const reviewed = investigation.elements.next_status.value === 'Reviewed';
+      const closing = reviewed && investigation.elements.disposition.value === 'close';
+      investigation.querySelector('[data-review-disposition]').hidden = !reviewed;
+      const completion = investigation.querySelector('[data-review-completion]');
+      if (completion) completion.hidden = !reviewed;
+      const response = investigation.querySelector('[data-review-response]');
+      if (response) {
+        response.hidden = !closing;
+        response.disabled = !closing;
+        response.querySelector('[name=response]').required = closing;
+      }
+    }
+    investigation.elements.next_status.addEventListener('change', updateInvestigation);
+    investigation.elements.disposition.addEventListener('change', updateInvestigation);
+    updateInvestigation();
+  }
   const responseChoice = document.querySelector('[data-response-requested]');
   if (responseChoice) {
     function updateContactFields() {

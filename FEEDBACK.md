@@ -27,8 +27,17 @@ access. Revocation takes effect on the next request;
 role changes to viewer or suspension also remove access. Permission changes are
 recorded in security history. Feedback managers can access all feedback cases.
 
-Each case has an F reference and Received, Acknowledged, Reviewed or Awaiting
-further details status. Marking Reviewed requires a review outcome. New details
+Each case has an F reference and Received, Investigate, Reviewed, Awaiting further
+information or Closed status. Investigate collects the feedback category, findings
+and outcome. Staff can keep investigating, mark Reviewed, or await further information.
+Reviewed requires a completed outcome and offers keep open or close. Closure requires
+every linked action to be complete; the investigator can explicitly complete the
+automatic review action using the findings as its completion comment. Other actions
+must be completed separately. The confirmation step rechecks outstanding actions.
+A closure response is required only when the submitter requested a response; staff
+preview the recipient, message and attachments before choosing email or portal-only
+delivery. Old Acknowledged and Awaiting further details statuses migrate to the new
+names once, with an audit entry and no email. New details
 are highlighted independently of the status until staff save a review. Internal
 notes and status history are never returned by the submitter-facing routes.
 
@@ -54,6 +63,24 @@ They expire after 180 days, extended by a published response. The raw private-li
 A link holder can read and add to that case's public conversation. Email addresses are supplied by the submitter, not verified identities.
 There is no email-based account lookup or unauthenticated case search.
 
+## Attachments
+
+Submissions, further details and staff replies accept up to five files, 10 MB per
+file and 20 MB total. Supported formats are standard images (including HEIC), PDF,
+modern Office documents, UTF-8/UTF-16 text and CSV. File extensions and signatures
+are checked; macro-enabled Office files, embedded objects and archive bombs are
+rejected. These checks are not an antivirus scan.
+
+Files are separate private MongoDB documents, below the BSON document limit, with
+only metadata stored on cases/messages. A download requires current access to the
+case and a committed attachment reference. Draft response files are staff-only.
+Downloads use attachment disposition, no-store and nosniff; they never render in
+the portal origin. Deleted/expired cases cannot be accessed by submitters.
+The larger multipart request limit applies only to feedback upload endpoints.
+Email attachments are included only after explicit response confirmation; email
+tests use a stub provider. Failed writes may leave unreferenced private blobs that
+cannot be downloaded; retention/cleanup should account for these alongside cases.
+
 ## Linked work
 
 Allocating an owner automatically creates one review action due on the original
@@ -69,7 +96,8 @@ approved planning users; private correspondence and contact details are not copi
 Each case can create one additional record per type, alongside its automatic review action. Deterministic record IDs prevent duplicate
 creation on retries. Record insertion precedes backlink/audit reconciliation so a
 retry recovers from a partial write. Follow-up creation changes Received to
-Acknowledged, never to Reviewed. The case shows the linked record's current status
+Investigate, never to Reviewed. Investigation outcomes that create work return to
+the investigation confirmation after the normal creation form. The case shows the linked record's current status
 and action deadline; staff decide when to mark the feedback Reviewed. The planning
 record retains its source reference and creation audit, including when it is linked
 to a plan. Assignment notifications are queued without delivery.

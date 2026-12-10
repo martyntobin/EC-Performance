@@ -9,6 +9,28 @@
 .feedback-public .location-fields{display:grid;gap:1rem;min-width:0;margin:0;padding:1rem;border:1px solid #dce3e5;border-radius:10px}.feedback-public .location-fields legend{font-weight:650;padding:0 .4rem}.feedback-geography{display:flex;flex-wrap:wrap;gap:1rem 2rem;margin:1rem 0}.feedback-geography>div{min-width:0}.feedback-geography dt{font-size:.8rem;font-weight:650;color:#617078}.feedback-geography dd{margin:.35rem 0 0;overflow-wrap:anywhere}.feedback-geography .headcode-pair{white-space:normal}
 
 .feedback-thread{max-width:780px}
+.feedback-toolbar{margin:.7rem 0 1.5rem;padding-bottom:1.2rem;border-bottom:1px solid #dce4e6}
+.feedback-upload{padding:1rem;border:1px dashed #bdced5;border-radius:10px;background:#f8fafb;min-width:0}
+.feedback-upload input[type=file]{height:auto;padding:.6rem;max-width:100%;font-size:.85rem}
+[data-clear-feedback-files][hidden]{display:none}
+.feedback-upload>p{font-size:.8rem;line-height:1.5;margin:.65rem 0 0}
+.feedback-file-selection{margin:.6rem 0;padding-left:1.2rem;font-size:.85rem;overflow-wrap:anywhere}
+.feedback-file-selection:empty{display:none}
+.feedback-reselect{font-weight:650}
+.feedback-attachments{margin:1rem 0}
+.feedback-attachments h3{font-size:.85rem;margin:0 0 .5rem}
+.feedback-attachments ul{padding:0;margin:0;list-style:none}
+.feedback-attachments li{display:flex;align-items:baseline;flex-wrap:wrap;gap:.3rem .75rem;padding:.4rem 0;font-size:.85rem}
+.feedback-attachments a{overflow-wrap:anywhere;min-width:0}
+.feedback-attachments small{color:#617078;white-space:nowrap}
+.feedback-investigation{max-width:900px;margin:1.5rem 0}
+.feedback-investigation>p{margin:0;font-size:.9rem}
+.feedback-investigation [hidden]{display:none!important}
+.feedback-review-summary{display:grid;grid-template-columns:1fr 1fr;gap:1rem 2rem;margin:0}
+.feedback-review-summary dt{font-size:.85rem;color:#617078;font-weight:650}
+.feedback-review-summary dd{margin:.3rem 0 0}
+.feedback-response-preview{margin-top:1.2rem}
+@media(max-width:600px){.feedback-review-summary{grid-template-columns:1fr}.feedback-investigation .actions{align-items:stretch;flex-direction:column}}
 .feedback-receipt-heading{margin-bottom:1.25rem}
 .feedback-reference{display:flex;align-items:center;gap:.75rem;margin:0 0 .75rem;font-size:.85rem;font-weight:700;letter-spacing:.03em}
 .feedback-reference .status-chip{font-weight:500;letter-spacing:normal}

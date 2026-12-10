@@ -15,7 +15,7 @@ def opted_in(case):
     return case.get('response_requested') is True and bool(case.get('email'))
 
 
-def deliver(config, case, subject, text, link, key):
+def deliver(config, case, subject, text, link, key, attachments=None):
     if not opted_in(case):
         return {'status': 'not_requested'}
     if not ready(config):
@@ -27,6 +27,8 @@ def deliver(config, case, subject, text, link, key):
                     ''.join('<p>'+escape(p).replace('\n','<br>')+'</p>' for p in text.split('\n\n')) +
                     '<p><a href="'+escape(link,quote=True)+'">View feedback or provide further details</a></p>' +
                     '<p>Please use the feedback page to provide further details.</p>'}
+    if attachments:
+        body['attachments'] = attachments
     req = Request('https://api.resend.com/emails', data=json.dumps(body).encode(), method='POST',
                   headers={'Authorization': 'Bearer ' + config['RESEND_API_KEY'],
                            'Content-Type': 'application/json', 'Idempotency-Key': 'ec-feedback/' + key,
@@ -65,6 +67,6 @@ def send_notification(config, case, notification, link):
     return deliver(config, case, subject, text, link, notification['id'])
 
 
-def send_reply(config, case, message, link):
+def send_reply(config, case, message, link, attachments=None):
     return deliver(config, case, f"Response to your feedback · {case['reference']}",
-                   message['body'], link, message['_id'])
+                   message['body'], link, message['_id'], attachments=attachments)

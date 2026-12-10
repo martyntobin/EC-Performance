@@ -27,11 +27,12 @@ from problem_statements import LDG_AREAS
 from rail_locations import LOCATION_FIELDS, location_payload, search_locations
 from scoring import CLOSED_STATUSES, is_closed
 import feedback_mail
+import feedback_attachments
 
-STATUSES = ('Received', 'Acknowledged', 'Reviewed', 'Awaiting further details', 'Closed')
+STATUSES = ('Received', 'Investigate', 'Reviewed', 'Awaiting further information', 'Closed')
 CONVERSIONS = {'action': 'Action', 'risk': 'Risk', 'opportunity': 'Problem statement'}
 PUBLIC_ENDPOINTS = {'feedback.submit', 'feedback.track', 'feedback.unlock', 'feedback.leave',
-                    'feedback.rail_location_search'}
+                    'feedback.rail_location_search', 'feedback.public_attachment'}
 
 
 def now():
@@ -80,8 +81,15 @@ class Feedback:
         self.cases.create_index('reference', unique=True)
         self.cases.create_index([('status', 1), ('updated', -1)])
         self.messages.create_index([('feedback_id', 1), ('created', 1)])
+        db.feedback_attachments.create_index([('feedback_id', 1), ('created', 1)])
         self.mail = db.feedback_mail
         self.mail.create_index([('feedback_id', 1), ('created', 1)])
+        for old, new in [('Acknowledged','Investigate'), ('Awaiting further details','Awaiting further information')]:
+            for case in self.cases.find({'status':old}, {'revision':1}):
+                self.cases.update_one({'_id':case['_id'],'revision':case['revision'],'status':old},
+                    {'$set':{'status':new,'updated':now()},'$inc':{'revision':1},'$push':{'history':{
+                        'at':now(),'by':'system','name':'System','action':'Feedback status renamed',
+                        'detail':old+' → '+new+'. Investigation workflow updated.'}}})
 
     def get(self, fid):
         case = self.cases.find_one({'_id': fid, 'deleted': {'$ne': True}})
@@ -103,6 +111,29 @@ class Feedback:
                 {'$set': {**patch, 'updated': now()}, '$inc': {'revision': 1},
                  '$push': pushes}).matched_count:
             abort(409)
+
+    def publish_reply(self, case, message, mode):
+        if mode not in ('email', 'portal'):
+            abort(400)
+        if mode == 'email' and (not feedback_mail.ready(self.app.config) or not feedback_mail.opted_in(case)):
+            abort(409)
+        if message['delivery'] != 'draft':
+            return
+        attachments = feedback_attachments.email_files(self.db, case['_id'], message.get('attachments', [])) if mode=='email' else []
+        claimed = self.messages.find_one_and_update({'_id': message['_id'], 'delivery': 'draft'},
+            {'$set': {'delivery': 'sending' if mode=='email' else 'published', 'visibility': 'public',
+                      'sent_at': now(), 'sent_by': str(g.user['_id'])}}, return_document=ReturnDocument.AFTER)
+        if not claimed:
+            return
+        self.cases.update_one({'_id': case['_id']}, {'$set': {'access_expires': now()+timedelta(days=180), 'updated': now()},
+            '$inc': {'revision': 1}, '$push': {'history': self.event('Response published',
+                ('Email notification requested.' if mode=='email' else 'Published to private conversation; no email sent.')+
+                (f" {len(message['attachments'])} attachment(s)." if message.get('attachments') else ''))}})
+        if mode == 'email':
+            result = feedback_mail.send_reply(self.app.config, case, claimed, self.link(case), attachments=attachments)
+            self.messages.update_one({'_id': message['_id'], 'delivery': 'sending'}, {'$set': {
+                'delivery': result['status'], 'provider_id': result.get('provider_id', ''),
+                'failure_reason': result.get('failure_reason', ''), 'http_status': result.get('http_status')}})
 
     def finish_events(self, case):
         # Persisted allocation intent allows a later request to repair an
@@ -158,7 +189,7 @@ class Feedback:
         if record.get('kind') != 'action' or is_closed(record) or not record.get('source_feedback_id'):
             return
         self.cases.update_one({'_id': record['source_feedback_id'], 'status': 'Closed', 'deleted': {'$ne': True}},
-            {'$set': {'status': 'Acknowledged', 'updated': now()}, '$inc': {'revision': 1},
+            {'$set': {'status': 'Investigate', 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event('Feedback reopened',
                 'An outstanding linked action requires follow-up: '+record.get('reference', record['_id']))}})
 
@@ -169,8 +200,8 @@ class Feedback:
              '$inc': {'revision': 1}, '$push': {'history': self.event('Linked record created',
                  f"{CONVERSIONS[record['kind']]} {record['reference']}: {record['title']}")}})
         self.cases.update_one({'_id': case['_id'], 'status': 'Received'},
-            {'$set': {'status': 'Acknowledged', 'updated': now()}, '$inc': {'revision': 1},
-             '$push': {'history': self.event('Status changed', 'Received → Acknowledged; follow-up work assigned.')}})
+            {'$set': {'status': 'Investigate', 'updated': now()}, '$inc': {'revision': 1},
+             '$push': {'history': self.event('Status changed', 'Received → Investigate; follow-up work assigned.')}})
         self.reopen_for_action(record)
 
 
@@ -195,10 +226,12 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         return page('feedback', title=kwargs.pop('title', 'Feedback'), feedback_screen=screen,
                     statuses=STATUSES, conversion_types=CONVERSIONS, ldg_areas=LDG_AREAS,
                     email_ready=feedback_mail.ready(app.config) and feedback_mail.opted_in(kwargs.get('case', {})),
+                    attachment_accept=feedback_attachments.ACCEPT, attachment_help=feedback_attachments.HELP,
                     submitter_name=submitter_name, **kwargs)
 
     def public_page(screen, **kwargs):
         kwargs['show_performance_region'] = False
+        kwargs.update(attachment_accept=feedback_attachments.ACCEPT, attachment_help=feedback_attachments.HELP)
         if screen == 'form':
             kwargs.update(values=request.form,
                 headcode_form_rows=form_rows,
@@ -229,6 +262,14 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         session['feedback_submission'] = token
         return public_page('form', submission=token,
             error='Your feedback has not been submitted. The form has been refreshed and your entries are still below. Please check them and press Submit feedback again.'), 400
+
+    @bp.errorhandler(413)
+    def upload_too_large(error):
+        if request.endpoint in ('feedback.review', 'feedback.prepare_reply'):
+            return_url = url_for('feedback.detail', fid=request.view_args['fid'])
+        else:
+            return_url = url_for('feedback.track' if request.endpoint=='feedback.track' else 'feedback.submit')
+        return public_page('upload_error', return_url=return_url), 413
 
     @bp.get('/feedback/rail-locations')
     def rail_location_search():
@@ -277,6 +318,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                             **service_payload(request.form, {}, db.org_units))
                 existing = service.cases.find_one({'_id': token})
                 if not existing:
+                    uploads = feedback_attachments.validate_uploads(request.files.getlist('attachments'))
                     if email:
                         throttle('feedback-address', email, 5, window=3600)
                     number = db.planning_counters.find_one_and_update({'_id': 'feedback-reference'},
@@ -285,11 +327,14 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     due = response_due({'created':received})
                     notifications = [{'id': token+'-acknowledgement', 'kind':'acknowledgement',
                         'at':received, 'due_date':due}] if feedback_mail.opted_in(data) else []
+                    attachments = feedback_attachments.save_uploads(db, token, 'submission', uploads, received)
                     case = {'_id': token, 'reference': f'F{number:04d}', **data, 'status': 'Received',
                             'created': received, 'updated': received, 'revision': 1, 'assigned_to': '',
                             'response_due_date':due, 'notifications':notifications,
                             'access_version': secrets.token_hex(16), 'access_expires': now()+timedelta(days=180),
-                            'linked_ids': [], 'history': [service.event('Feedback received')]}
+                            'linked_ids': [], 'attachments': attachments,
+                            'history': [service.event('Feedback received',
+                                f'{len(attachments)} attachment(s) received.' if attachments else '')]}
                     try:
                         service.cases.insert_one(case)
                     except DuplicateKeyError:
@@ -327,13 +372,18 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 body = required(request.form, 'body', 'Further details', 5000)
                 mid = request.form.get('message_id', '')
                 if not re.fullmatch(r'[a-f0-9]{32}', mid): abort(400)
-                saved = service.messages.update_one({'_id': case['_id']+'-submitter-'+mid}, {'$setOnInsert': {
+                identity = case['_id']+'-submitter-'+mid
+                existing = service.messages.find_one({'_id': identity}, {'_id': 1})
+                attachments = [] if existing else feedback_attachments.save_uploads(db, case['_id'], mid,
+                    feedback_attachments.validate_uploads(request.files.getlist('attachments')), now())
+                saved = service.messages.update_one({'_id': identity}, {'$setOnInsert': {
                     'feedback_id': case['_id'], 'kind': 'submitter', 'visibility': 'public',
-                    'body': body, 'created': now(), 'name': case['name']}}, upsert=True)
+                    'body': body, 'created': now(), 'name': case['name'], 'attachments': attachments}}, upsert=True)
                 # Status remains explicit; new details are highlighted until a manager reviews them.
                 if saved.upserted_id:
                     service.cases.update_one({'_id': case['_id']}, {'$set': {'new_details': True, 'updated': now()},
-                                                                 '$inc': {'revision': 1}})
+                        '$inc': {'revision': 1}, '$push': {'history': service.event('Further details received',
+                            f'{len(attachments)} attachment(s) received.' if attachments else 'Further details added by the submitter.')}})
                 flash('Your additional details have been saved.')
                 return redirect(url_for('feedback.track'), 303)
             except ValueError as exc:
@@ -342,6 +392,21 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         acknowledgement = service.mail.find_one({'_id':case['_id']+'-acknowledgement'})
         return public_page('thread', case=case, messages=messages, acknowledgement=acknowledgement,
                            message_id=uuid.uuid4().hex, error=error), (400 if error else 200)
+
+    @bp.get('/feedback/attachments/<aid>')
+    def public_attachment(aid):
+        if not app.config.get('FEEDBACK_PUBLIC_ENABLED'):
+            abort(404)
+        visitor_limit('feedback-download', 120)
+        case = service.private_case()
+        if not case:
+            abort(404)
+        return feedback_attachments.download(db, case, aid)
+
+    @bp.get('/planning/feedback/<fid>/attachments/<aid>')
+    @staff
+    def staff_attachment(fid, aid):
+        return feedback_attachments.download(db, service.get(fid), aid, staff=True)
 
     @bp.post('/feedback/leave')
     def leave():
@@ -387,21 +452,15 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     person = db.users.find_one({'_id': ObjectId(assignee), 'status': 'active'}) if ObjectId.is_valid(assignee) else None
                     if assignee and (not person or not can_manage(person)): raise ValueError('Choose a feedback owner.')
                     if person and assignee != case.get('assigned_to','') and status == 'Received':
-                        status = 'Acknowledged'
+                        status = 'Investigate'
                     area = request.form.get('ldg_area', case.get('ldg_area', '')).strip()
                     if area and area not in LDG_AREAS:
                         raise ValueError('Choose a valid Performance Region.')
                     note = request.form.get('note', '').strip()
                     if len(note)>2000: raise ValueError('Keep the review note within 2,000 characters.')
-                    if status == 'Reviewed' and case['status'] != status and not note:
-                        raise ValueError('Add a review outcome before marking this feedback Reviewed.')
-                    if status == 'Closed':
-                        outstanding = service.outstanding_actions(fid)
-                        if outstanding:
-                            refs = ', '.join(r.get('reference') or r['title'] for r in outstanding)
-                            raise ValueError('Complete the outstanding linked actions before closing this feedback: '+refs+'.')
-                        if person and assignee != case.get('assigned_to','') and not db.planning_records.find_one({'_id':'feedback-review-'+fid}):
-                            raise ValueError('Allocating this owner creates an outstanding review action. Save the allocation and complete the action before closing feedback.')
+                    review_target = status if status != case['status'] and status in ('Investigate','Reviewed','Awaiting further information','Closed') else None
+                    if review_target in ('Reviewed','Awaiting further information','Closed'):
+                        status = 'Investigate' if case['status']=='Received' else case['status']
                     detail = f"{case['status']} → {status}. Manager: {person['name'] if person else 'Unassigned'}. {note}"
                     previous_area = case.get('ldg_area', '')
                     if area != previous_area:
@@ -431,6 +490,8 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                     service.update(case, {'access_version': secrets.token_hex(16), 'access_expires': now()+timedelta(days=180)},
                                    service.event('Private link replaced', 'Earlier links and submitter sessions no longer work.'))
                 else: abort(400)
+                if action=='status' and review_target:
+                    return redirect(url_for('feedback.review', fid=fid, next='Reviewed' if review_target=='Closed' else review_target, disposition='close' if review_target=='Closed' else 'open'), 303)
                 flash('Feedback updated.')
                 return redirect(url_for('feedback.detail', fid=fid), 303)
             except ValueError as exc:
@@ -509,8 +570,18 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         if not body or len(body)>5000: abort(400)
         mid = request.form.get('draft_id', '')
         if not re.fullmatch(r'[a-f0-9]{32}', mid): abort(400)
-        service.messages.update_one({'_id': fid+'-reply-'+mid}, {'$setOnInsert': {
+        identity = fid+'-reply-'+mid
+        attachments = []
+        if not service.messages.find_one({'_id': identity}, {'_id': 1}):
+            try:
+                attachments = feedback_attachments.save_uploads(db, fid, identity,
+                    feedback_attachments.validate_uploads(request.files.getlist('attachments')), now())
+            except ValueError as exc:
+                return staff_page('reply_form', title='Prepare response', case=case,
+                    draft_id=mid, error=str(exc)), 400
+        service.messages.update_one({'_id': identity}, {'$setOnInsert': {
             'feedback_id': fid, 'kind': 'reply', 'visibility': 'draft', 'body': body,
+            'attachments': attachments,
             'name': g.user['name'], 'by': str(g.user['_id']), 'created': now(), 'delivery': 'draft'}}, upsert=True)
         return redirect(url_for('feedback.reply', fid=fid, mid=fid+'-reply-'+mid), 303)
 
@@ -523,21 +594,10 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         if request.method == 'POST':
             if request.form.get('confirm') != 'yes': abort(400)
             mode = request.form.get('mode')
-            if mode not in ('email', 'portal'): abort(400)
-            if mode == 'email' and (not feedback_mail.ready(app.config) or not feedback_mail.opted_in(case)): abort(409)
-            # Do not silently retry ambiguous provider requests: no duplicate notifications.
-            claimed = service.messages.find_one_and_update({'_id': mid, 'delivery': 'draft'},
-                {'$set': {'delivery': 'sending' if mode=='email' else 'published', 'visibility': 'public',
-                          'sent_at': now(), 'sent_by': str(g.user['_id'])}}, return_document=ReturnDocument.AFTER)
-            if claimed:
-                service.cases.update_one({'_id': fid}, {'$set': {'access_expires': now()+timedelta(days=180), 'updated': now()},
-                    '$inc': {'revision': 1}, '$push': {'history': service.event('Response published',
-                    'Email notification requested.' if mode=='email' else 'Published to private conversation; no email sent.')}})
-                if mode == 'email':
-                    result = feedback_mail.send_reply(app.config, case, claimed, service.link(case))
-                    service.messages.update_one({'_id': mid, 'delivery': 'sending'}, {'$set': {'delivery': result['status'],
-                        'provider_id': result.get('provider_id', ''), 'failure_reason':result.get('failure_reason',''),
-                        'http_status':result.get('http_status')}})
+            try:
+                service.publish_reply(case, message, mode)
+            except ValueError as exc:
+                return staff_page('reply',title='Review response',case=case,message=message,error=str(exc)),400
             flash('Response published to the private conversation.' if mode=='portal' else 'Response saved. Check the notification status below; acceptance does not confirm inbox delivery.')
             return redirect(url_for('feedback.detail', fid=fid), 303)
         return staff_page('reply', title='Review response', case=case, message=message)
@@ -562,5 +622,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         return staff_page('permissions', title='Performance feedback approval',
                           people=list(db.users.find({'status': 'active', 'role': {'$in': ['member','admin']}}, {'name':1,'email':1,'owner':1,'performance_feedback_approval':1}).sort('name', 1)))
 
+    from feedback_review import register_review
+    register_review(bp, app, db, service, staff, staff_page)
     app.register_blueprint(bp)
     return recover_submission

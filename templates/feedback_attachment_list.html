@@ -1,0 +1,3 @@
+{% macro attachment_list(files, case_id=none) %}
+{% if files %}<div class="feedback-attachments"><h3>Attachments</h3><ul>{% for file in files %}<li><a href="{{ url_for('feedback.staff_attachment',fid=case_id,aid=file.id) if case_id else url_for('feedback.public_attachment',aid=file.id) }}" download>Download {{ file.name }}</a><small>{{ file.size|filesizeformat(true) }}</small></li>{% endfor %}</ul></div>{% endif %}
+{% endmacro %}

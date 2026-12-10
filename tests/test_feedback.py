@@ -144,7 +144,7 @@ def test_feedback_region_assignment_is_validated_audited_and_revision_checked(en
     case=assign_region(admin,db,case,'Scotland')
     assert case['history'][-1]['before']=={'ldg_area':regions[0]['key']}
     # Existing forms without this new field retain the region.
-    assert post(admin,path,{'revision':case['revision'],'action':'status','status':'Acknowledged'}).status_code==303
+    assert post(admin,path,{'revision':case['revision'],'action':'status','status':'Investigate'}).status_code==303
     case=db.feedback_cases.find_one({'_id':case['_id']})
     assert case['ldg_area']=='Scotland'
     case=assign_region(admin,db,case,'')
@@ -360,7 +360,11 @@ def test_status_notes_private_link_revocation_and_new_details(env):
     app,db=env; admin=owner(app); submitter,case=submit(app,db)
     path='/planning/feedback/'+case['_id']
     data={'revision':case['revision'],'action':'status','status':'Reviewed','note':''}
-    assert post(admin,path,data).status_code==400
+    started=post(admin,path,data)
+    assert started.status_code==303 and '/investigate' in started.location
+    case=db.feedback_cases.find_one({'_id':case['_id']})
+    assert case['status']=='Investigate'
+    data['revision']=case['revision']
     assert post(admin,path,{**data,'note':'Private review outcome','assigned_to':'invalid'}).status_code==400
     assert post(admin,path,{**data,'note':'Private review outcome'}).status_code==303
     case=db.feedback_cases.find_one({'_id':case['_id']})
@@ -373,7 +377,7 @@ def test_status_notes_private_link_revocation_and_new_details(env):
     assert db.feedback_messages.count_documents({'kind':'submitter'})==1
     latest=db.feedback_cases.find_one({'_id':case['_id']})
     assert latest['new_details'] and latest['revision']==case['revision']+2
-    assert post(admin,path,{'revision':case['revision'],'action':'status','status':'Acknowledged'}).status_code==409
+    assert post(admin,path,{'revision':case['revision'],'action':'status','status':'Investigate'}).status_code==409
     oldtoken=app.extensions['feedback'].token(latest)
     assert post(admin,path,{'revision':latest['revision'],'action':'rotate'}).status_code==303
     assert b'Fixture evidence' not in public_get(submitter,'/feedback/track').data
@@ -413,7 +417,7 @@ def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,k
         assert record[key]==case[key], key
         assert record['history'][0]['after'][key]==case[key], key
     case=db.feedback_cases.find_one({'_id':case['_id']})
-    assert case['status']=='Acknowledged' and case['linked_ids']==[record['_id']]
+    assert case['status']=='Investigate' and case['linked_ids']==[record['_id']]
     assert get(admin,'/planning/record/'+record['_id']).status_code==200
     # Repeated conversion submission repairs any missing backlink without a duplicate.
     result=post(admin,path,data,form='/planning/feedback/'+case['_id'])
@@ -421,7 +425,7 @@ def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,k
     if kind=='action':
         db.planning_records.update_one({'_id':record['_id']},{'$set':{'status':'Closed'}})
         assert b'Complete' in get(admin,'/planning/feedback/'+case['_id']).data
-        assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Acknowledged'
+        assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Investigate'
 
 
 def test_replies_require_explicit_confirmation_use_saved_recipient_and_are_idempotent(env,monkeypatch):

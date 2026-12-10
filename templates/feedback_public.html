@@ -5,8 +5,8 @@
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>Performance feedback · East Coast</title>
 <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
-<link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261210-receipt') }}">
-<script src="{{ url_for('static',filename='feedback.js',v='2') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261210-attachments') }}">
+<script src="{{ url_for('static',filename='feedback.js',v='20261210-attachments') }}" defer></script>
 <link rel="stylesheet" href="{{ url_for('static',filename='rail_maps.css',v='20261209-headcodes3') }}">
 {% if screen=='form' %}<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}"><script src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}" defer></script><script src="{{ url_for('static',filename='rail_maps.js',v='20261210-feedback') }}" defer></script><script src="{{ url_for('static',filename='headcodes.js',v='20261209-headcodes3') }}" defer></script>{% endif %}
 </head><body class="feedback-public"><a class="skip" href="#content">Skip to content</a>
@@ -17,7 +17,7 @@
 {% if screen=='form' %}
 <p class="feedback-eyebrow">Help improve performance</p>
 <h1>Tell us what you’re seeing</h1><p class="intro">Share an issue, an idea or an observation with the East Coast performance team.</p>
-<form method="post" class="stack">{{ csrf() }}<input type="hidden" name="submission" value="{{ submission }}">
+<form method="post" enctype="multipart/form-data" class="stack">{{ csrf() }}<input type="hidden" name="submission" value="{{ submission }}">
 {% set response_requested=request.form.get('response_requested')=='yes' %}
 <div class="feedback-pair"><div class="stack">
 {{ input('name','Your name',maxlen=120,required=response_requested,contact=true) }}
@@ -26,6 +26,7 @@
 <p class="muted" id="response-help">You can submit anonymously. If you would like a response, provide your name and email address. We will email an acknowledgement and an update when an owner is allocated. Our response target is seven calendar days from submission.</p>
 {{ input('title','Subject',required=true) }}
 <label class="field"><span>Your feedback *</span><textarea name="body" rows="7" maxlength="5000" required placeholder="What happened or could be improved? Include dates, train headcodes or examples where useful.">{{ request.form.get('body','') }}</textarea></label>
+{% include 'feedback_attachment_fields.html' %}
 {% include 'location_fields.html' %}
 <div class="feedback-trap" aria-hidden="true"><label>Leave this blank<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <p class="muted">Your feedback and any contact details you choose to provide are available to authorised performance staff. Relevant details may be copied into a planning record for follow-up. Keep unnecessary personal information out of your message.</p>
@@ -40,5 +41,7 @@
 <p class="muted">If your link has expired, ask the performance team to issue a new one.</p>
 {% elif screen=='thread' %}
 {% include 'feedback_thread.html' %}
+{% elif screen=='upload_error' %}
+<h1>Attachments too large</h1><p role="alert">{{ attachment_help }}</p><p>Go back to your form and choose fewer or smaller files. This request has not saved any changes.</p><button type="button" class="secondary" data-feedback-back>Back to my form</button><noscript><a href="{{ return_url }}">Reopen the form</a></noscript>
 {% endif %}
 </main><footer class="feedback-footer">East Coast performance improvement</footer></body></html>

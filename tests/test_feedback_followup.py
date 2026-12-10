@@ -56,8 +56,8 @@ def test_feedback_cannot_close_with_any_outstanding_linked_action(env,archived):
     db.planning_records.insert_one({'_id':'outstanding','reference':'A0999','kind':'action',
         'source_feedback_id':case['_id'],'title':'Finish the review','status':'Open',
         'due_date':'2025-01-01','archived':archived})
-    response=post(admin,'/planning/feedback/'+case['_id'],
-        {'action':'status','revision':case['revision'],'status':'Closed'})
+    from test_feedback_investigation import prepare_investigation
+    response=prepare_investigation(admin,db,case,disposition='close',response='Reviewed.')
     assert response.status_code==400 and 'A0999' in response.text
     assert 'Complete the outstanding linked actions' in response.text
     saved=db.feedback_cases.find_one({'_id':case['_id']})
@@ -77,26 +77,27 @@ def test_feedback_can_close_without_outstanding_actions_and_filter_closed(env,co
         {'_id':'other','kind':'action','source_feedback_id':'different-case','status':'Open'},
     ])
     path='/planning/feedback/'+case['_id']
-    response=post(admin,path,{'action':'status','revision':case['revision'],'status':'Closed'})
+    from test_feedback_investigation import finish_investigation
+    response=finish_investigation(admin,db,case,disposition='close',response='Reviewed and resolved.')
     assert response.status_code==303
     saved=db.feedback_cases.find_one({'_id':case['_id']})
-    assert saved['status']=='Closed' and 'Received → Closed' in saved['history'][-1]['detail']
+    assert saved['status']=='Closed' and any('Received → Closed' in event.get('detail','') for event in saved['history'])
     assert case['title'] in get(admin,'/planning/feedback?status=Closed').text
     assert case['title'] not in get(admin,'/planning/feedback?status=Received').text
     # Stale conversion forms cannot create new work after closure.
     assert get(admin,path+'/create/action').status_code==303
     assert post(admin,path+'/create/action',{'source_revision':case['revision']},form=path).status_code==303
     assert db.planning_records.count_documents({'source_feedback_id':case['_id'],'status':'Open','kind':'action'})==0
-    assert post(admin,path,{'action':'status','revision':saved['revision'],'status':'Acknowledged'}).status_code==303
+    assert post(admin,path,{'action':'status','revision':saved['revision'],'status':'Investigate'}).status_code==303
 
 
 def test_allocation_and_close_cannot_skip_new_review_action(env,monkeypatch):
     app,db=env;admin,person,sent=configured(app,db,monkeypatch)
     _,case=submit(app,db)
     result=allocate(admin,case,person,status='Closed')
-    assert result.status_code==400 and 'creates an outstanding review action' in result.text
-    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Received'
-    assert db.planning_records.count_documents({'feedback_review':True})==0 and len(sent)==1
+    assert result.status_code==303 and '/investigate' in result.location
+    assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Investigate'
+    assert db.planning_records.find_one({'feedback_review':True})['status']=='Open' and len(sent)==2
 
 
 def test_complete_review_then_close_and_require_reopening_feedback_first(env,monkeypatch):
@@ -107,7 +108,8 @@ def test_complete_review_then_close_and_require_reopening_feedback_first(env,mon
     path='/planning/record/'+action['_id']
     assert post(admin,path+'/close',{'revision':action['revision'],'comment':'Review finished.'}).status_code==303
     case=db.feedback_cases.find_one({'_id':case['_id']})
-    assert allocate(admin,case,person,status='Closed').status_code==303
+    from test_feedback_investigation import finish_investigation
+    finish_investigation(admin,db,case,disposition='close',response='Review complete.')
     action=db.planning_records.find_one({'_id':action['_id']})
     result=post(admin,path+'/edit',{**MEMBERSHIP,'title':action['title'],'revision':action['revision'],
         'owner_id':str(person['_id']),'due_date':action['due_date'],'forum_id':action['forum_id'],
@@ -127,7 +129,7 @@ def test_concurrent_linked_action_reopens_closed_feedback_without_email(env):
     with app.test_request_context():
         service.record_link(case,action)
     saved=db.feedback_cases.find_one({'_id':case['_id']})
-    assert saved['status']=='Acknowledged' and saved['history'][-1]['action']=='Feedback reopened'
+    assert saved['status']=='Investigate' and saved['history'][-1]['action']=='Feedback reopened'
     assert db.feedback_mail.count_documents({'kind':'allocation'})==0
 
 

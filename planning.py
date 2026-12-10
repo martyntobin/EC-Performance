@@ -881,10 +881,13 @@ def register_planning(app, db, hierarchy, protected, page):
         if kind not in CONVERSIONS: abort(404)
         feedback = app.extensions['feedback']
         case = feedback.get(fid)
+        review = feedback.review_draft(fid, request.args['review_id']) if request.args.get('review_id') else None
+        if review and review['outcome'] != kind: abort(400)
         rid = 'feedback-' + fid + '-' + kind
         existing = records.find_one({'_id': rid})
         if existing:
             if request.method == 'POST': feedback.record_link(case, existing)
+            if review: return redirect(url_for('feedback.review_confirm',fid=fid,review_id=review['_id']),303)
             return redirect(nav_url('planning.detail', rid=rid), 303)
         if case['status'] == 'Closed':
             flash('Reopen this feedback before creating follow-up work.')
@@ -915,11 +918,12 @@ def register_planning(app, db, hierarchy, protected, page):
                 feedback.record_link(case, saved)
                 assignments.queue_record(rid, send=False)
                 flash(CONVERSIONS[kind]+' created and linked. Feedback remains available for follow-up. No email was sent.')
+                if review: return redirect(url_for('feedback.review_confirm',fid=fid,review_id=review['_id']),303)
                 return redirect(nav_url('planning.detail', rid=rid), 303)
             except (ValueError, HierarchyError) as exc:
                 error = str(exc)
         return render('form', title='Create '+CONVERSIONS[kind].lower()+' from feedback', kind=kind,
-                      record=None, values=values, source_feedback=case, error=error,
+                      record=None, values=values, source_feedback=case, feedback_review=review, error=error,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1))), (400 if error else 200)
 
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])

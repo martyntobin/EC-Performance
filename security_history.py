@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from flask import abort, g, request
 from pymongo.errors import PyMongoError
+from werkzeug.exceptions import HTTPException
 
 FIELDS = ('role', 'status', 'pbr_access')
 
@@ -10,10 +11,10 @@ def register_security_history(app, db, protected, page):
     events = db.security_events
     events.create_index([('at', -1)])
 
-    def account_for_request():
+    def account_for_request(form=None):
         uid = (request.view_args or {}).get('uid')
         if request.endpoint == 'planning.config' and (request.view_args or {}).get('section') == 'people':
-            uid = request.form.get('id')
+            uid = (request.form if form is None else form).get('id')
         if uid and ObjectId.is_valid(uid):
             return db.users.find_one({'_id': ObjectId(uid)}, {'name':1,'email':1, **{k:1 for k in FIELDS}})
         return None
@@ -28,13 +29,22 @@ def register_security_history(app, db, protected, page):
         if request.method != 'POST':
             return response
         endpoint = request.endpoint
+        if endpoint not in ('login', 'logout', 'activate', 'forgot', 'setup', 'register',
+                            'decide', 'account', 'planning.config', 'reporting.settings'):
+            return response
+        try:
+            form = request.form
+        except HTTPException:
+            # Preserve the original rejection (for example an oversized body).
+            # Reading a rejected request again must not turn it into a 500.
+            form = {}
         action = {'login':'Sign in', 'logout':'Sign out', 'activate':'Activation / recovery redemption',
                   'forgot':'Recovery requested', 'setup':'Administrator setup', 'register':'Access requested'}.get(endpoint)
         if endpoint == 'decide':
             action = {'approve':'Access approved', 'reissue':'Activation link reissued', 'reset':'Recovery link issued',
                       'decline':'Access declined', 'revoke':'Access revoked', 'promote':'Administrator granted',
-                      'demote':'Administrator removed'}.get(request.form.get('action'), 'Account action rejected')
-        if endpoint == 'account' and request.form.get('action') == 'password':
+                      'demote':'Administrator removed'}.get(form.get('action'), 'Account action rejected')
+        if endpoint == 'account' and form.get('action') == 'password':
             action = 'Password changed'
         if endpoint == 'planning.config' and (request.view_args or {}).get('section') == 'people':
             action = 'Permissions updated'
@@ -45,13 +55,13 @@ def register_security_history(app, db, protected, page):
         try:
             actor = getattr(g, 'user', None)
             identity = getattr(g, 'security_identity', None)
-            target = account_for_request() or identity
+            target = account_for_request(form) or identity
             before = getattr(g, 'security_before', None)
             if not target and endpoint in ('account','logout'):
                 target = actor
             # A failed sign-in has no authenticated actor. Submitted addresses are
             # explicitly labelled and bounded; no passwords, keys, tokens or URLs.
-            attempted = request.form.get('email', '').strip().lower()[:254] if endpoint in ('login','forgot','register') else ''
+            attempted = form.get('email', '').strip().lower()[:254] if endpoint in ('login','forgot','register') else ''
             success = response.status_code < 400 and response.status_code != 302
             event = {'at':datetime.now(timezone.utc), 'action':action,
                      'outcome':'Succeeded' if success else 'Rejected', 'http_status':response.status_code,
