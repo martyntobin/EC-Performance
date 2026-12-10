@@ -1,5 +1,5 @@
 <p class="intro">Describe the problem, supporting evidence and expected impact. Required fields are marked *.</p>
-<form method="post" class="planning-form">{{ csrf() }}{% if record %}<input type="hidden" name="revision" value="{{ values.get('revision',record.revision) }}">{% endif %}
+<form method="post" class="planning-form">{{ csrf() }}{% if source_feedback %}<input type="hidden" name="source_revision" value="{{ values.get('source_revision',source_feedback.revision) }}">{% endif %}{% if record %}<input type="hidden" name="revision" value="{{ values.get('revision',record.revision) }}">{% endif %}
 <section class="form-section"><h2>Problem details</h2>
 <label class="field"><span>Whole System Performance Model Category *</span><select name="wsm_area" required><option value="">Select area</option>{% for name in wsm_models %}<option {% if values.get('wsm_area')==name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
 <label class="field"><span>Performance Region *</span><select name="ldg_area" required><option value="">Select region</option>{% for name in ldg_areas %}<option value="{{ name }}" {% if values.get('ldg_area')==name %}selected{% endif %}>{{ region_labels.get(name,name) }}</option>{% endfor %}</select></label>

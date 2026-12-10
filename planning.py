@@ -32,6 +32,7 @@ from subscription_reports import SYSTEMS as SUBSCRIPTION_SYSTEMS, workbook as su
 from milestone_schedule import baseline, schedule_report, plan_completion, FIELDS as SCHEDULE_FIELDS
 from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IMPACT_FIELDS
 from hierarchy import HierarchyError
+from feedback import can_manage as can_manage_feedback, CONVERSIONS
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
@@ -767,6 +768,52 @@ def register_planning(app, db, hierarchy, protected, page):
             data={**data, 'headcode_services':geography(record,parent)['headcode_services']}
         return render('form', title=('Edit ' if record else 'New ') + ('problem statement' if kind=='opportunity' else kind), kind=kind, record=record, values=data,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error, creation_token=plan_creation_token() if kind=='plan' and not record else '')
+
+    @bp.route('/planning/feedback/<fid>/create/<kind>', methods=['GET', 'POST'])
+    @editor
+    def feedback_create(fid, kind):
+        if not can_manage_feedback(): abort(403)
+        if kind not in CONVERSIONS: abort(404)
+        feedback = app.extensions['feedback']
+        case = feedback.get(fid)
+        rid = 'feedback-' + fid + '-' + kind
+        existing = records.find_one({'_id': rid})
+        if existing:
+            if request.method == 'POST': feedback.record_link(case, existing)
+            return redirect(nav_url('planning.detail', rid=rid), 303)
+        error = None
+        values = {**(hierarchy.profile(g.user) or {}), 'title': case['title'],
+                  'description': case['body'], 'problem': case['body'],
+                  'raised_by': case['name'], 'date_raised': case['created'].date().isoformat(),
+                  'location_detail': case.get('location', ''),
+                  'location_mode': 'manual' if case.get('location') else '', 'status': 'Open'}
+        if request.method == 'POST':
+            values = request.form
+            try:
+                if request.form.get('source_revision') != str(case['revision']): abort(409)
+                value = payload(kind, request.form)
+                if kind == 'action' and not (value.get('owner_id') or value.get('owner_email')):
+                    raise ValueError('Assign an owner to review this feedback. A due date is also required.')
+                if value.get('status') != 'Open':
+                    raise ValueError('Create the follow-up as Open so its progress can be tracked.')
+                value.update(source_feedback_id=fid, source_feedback_reference=case['reference'])
+                record = references.prepare({'_id': rid, 'kind': kind, **value,
+                    'revision': 1, 'archived': False, 'created': stamp(), 'updated': stamp(),
+                    'created_by': str(g.user['_id']), 'comments': [],
+                    'history': [event('Created from feedback', after=value, message='Source: '+case['reference'])],
+                    'assignment_events': assignments.events(value, None, g.user)})
+                # One record per feedback/type; a retry repairs the backlink, never duplicates the work.
+                records.update_one({'_id': rid}, {'$setOnInsert': record}, upsert=True)
+                saved = records.find_one({'_id': rid})
+                feedback.record_link(case, saved)
+                assignments.queue_record(rid, send=False)
+                flash(CONVERSIONS[kind]+' created and linked. Feedback remains available for follow-up. No email was sent.')
+                return redirect(nav_url('planning.detail', rid=rid), 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        return render('form', title='Create '+CONVERSIONS[kind].lower()+' from feedback', kind=kind,
+                      record=None, values=values, source_feedback=case, error=error,
+                      plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1))), (400 if error else 200)
 
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
     @editor

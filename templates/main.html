@@ -39,7 +39,7 @@
                                                                                               name="action"
                                                                                               value="{{ action }}"
                                                                                               {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
-{% set pagetitles = {'security_history':'Security history','register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Settings','profile':'Your organisation','planning':title|default('Planning')} %}
+{% set pagetitles = {'security_history':'Security history','register':'Request access','login':'Sign in','workspace':'My workspace','account':'My account','review':'Account approvals','setup':'Set up administrator','submitted':'Request received','issued':'Account link','activate':'Set your password','invalid_link':'Link unavailable','forgot':'Password recovery','recovery_requested':'Recovery requested','help':'Access help','problem': title|default('Account access'),'settings':'Settings','profile':'Your organisation','feedback':title|default('Feedback'),'planning':title|default('Planning')} %}
 <!DOCTYPE html>
 <html lang="en-GB">
     <head>
@@ -51,6 +51,7 @@
         <title>{{ pagetitles.get(view,'Account access') }} · Performance Planning Portal</title>
         <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261208-plan-list1') }}">
         {% if view=='planning' %}<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='rail_maps.css',v='20261209-headcodes3') }}"><script src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}" defer></script><script src="{{ url_for('static',filename='rail_maps.js',v='20261209-headcodes3') }}" defer></script><script src="{{ url_for('static',filename='headcodes.js',v='20261209-headcodes3') }}" defer></script>{% endif %}
+        <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='1') }}">
         <script src="{{ url_for('static',filename='portal.js',v='20261208-progress1') }}" defer></script>
         <script src="{{ url_for('static',filename='navigation.js',v='20261208-progress1') }}" defer></script>
     </head>
@@ -61,7 +62,7 @@
                 <a class="brand" href="{{ url_for('workspace') if g.user else '/' }}">
 <span>Performance Planning Portal</span></a>
                 <nav aria-label="Main navigation">{% if g.user %}<a href="{{ url_for('account') }}">My account</a><form class="inline" action="{{ url_for('logout') }}" method="post">{{ csrf() }}<button class="nav-button">Sign out</button></form>{% else %}<a class="help-nav" href="{{ url_for('help_page') }}">{{ icon("help") }} Access help</a>{% endif %}</nav></div></header>
-            {% if g.user %}<button type="button" class="planning-menu-toggle" aria-controls="planning-navigation" aria-expanded="false">Menu <span aria-hidden="true">☰</span></button><nav id="planning-navigation" class="app-nav" aria-label="Planning navigation"><a href="/workspace">Overview</a><a href="/planning/route-overview">Route overview</a>{% for key,label in [('plan','Plans'),('risk','Risks'),('action','Actions'),('opportunity','Problem Statements')] %}<a href="/planning/{{ key }}">{{ label }}</a>{% endfor %}<a href="/planning/progress-report">Progress report</a><a href="/planning/subscription-reports">Reports</a><a href="/planning/reports">PBR reports</a>{% if g.user.role=='admin' %}<a href="/review">Approvals</a><a href="/settings">Settings</a>{% endif %}</nav>{% endif %}<main class="container {{ 'plan-register-page' if view=='planning' and screen=='list' and kind=='plan' else '' }}" id="content">
+            {% if g.user %}<button type="button" class="planning-menu-toggle" aria-controls="planning-navigation" aria-expanded="false">Menu <span aria-hidden="true">☰</span></button><nav id="planning-navigation" class="app-nav" aria-label="Planning navigation"><a href="/workspace">Overview</a><a href="/planning/route-overview">Route overview</a>{% for key,label in [('plan','Plans'),('risk','Risks'),('action','Actions'),('opportunity','Problem Statements')] %}<a href="/planning/{{ key }}">{{ label }}</a>{% endfor %}<a href="/planning/progress-report">Progress report</a><a href="/planning/subscription-reports">Reports</a><a href="/planning/reports">PBR reports</a>{% if can_manage_feedback %}<a href="/planning/feedback">Feedback</a>{% endif %}{% if g.user.role=='admin' %}<a href="/review">Approvals</a><a href="/settings">Settings</a>{% endif %}</nav>{% endif %}<main class="container {{ 'plan-register-page' if view=='planning' and screen=='list' and kind=='plan' else '' }}" id="content">
                 <nav class="breadcrumb" aria-label="Breadcrumb" {% if g.user %}data-navigation-user="{{ g.user._id }}"{% endif %}>
                 {% if navigation %}
                   {% if navigation.is_overview %}<strong aria-current="page">Overview</strong>{% else %}
@@ -71,7 +72,7 @@
                   {% endif %}
                 {% else %}<a href="{{ url_for('login') }}">Account access</a>{{ icon("right") }}<strong aria-current="page">{{ pagetitles[view] }}</strong>{% endif %}
                 </nav>
-                {% set wide = view in ['review','account','workspace','settings','planning','security_history'] %}
+                {% set wide = view in ['review','account','workspace','settings','planning','security_history','feedback'] %}
                 <div class="layout {{ 'wide' if wide else '' }}">
                     <section class="panel {{ 'workspace-panel' if wide else '' }}"
                              aria-labelledby="page-title">
@@ -83,8 +84,9 @@
                             <div class="tabs" aria-label="Account access"><a href="/register"
                                                                              {% if view=='register' %}aria-current="page"{% endif %}>{{ icon("add") }} Request access</a><a href="/login" {% if view=='login' %}aria-current="page"{% endif %}>{{ icon("login") }} Sign in</a></div>
                         {% endif %}
-                        {% if view=='settings' or view=='review' or (view=='planning' and screen in ['config','notifications','import_review']) %}{% from 'settings_navigation.html' import settings_navigation %}{{ settings_navigation() }}{% endif %}
+                        {% if view=='settings' or view=='review' or (view=='feedback' and feedback_screen=='permissions') or (view=='planning' and screen in ['config','notifications','import_review']) %}{% from 'settings_navigation.html' import settings_navigation %}{{ settings_navigation() }}{% endif %}
                         {% if view == "planning" %}{% include "planning.html" %}
+                        {% elif view == "feedback" %}{% include "feedback_staff.html" %}
                         {% elif view == "security_history" %}{% include "security_history.html" %}
                         {% elif view == "register" %}
                             <div class="kicker"><i></i> LNER / NETWORK RAIL</div>

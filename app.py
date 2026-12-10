@@ -71,6 +71,7 @@ def matches(encoded, password):
 
 
 def create_app(config=None, database=None):
+    from feedback import register_feedback, is_public_host, PUBLIC_ENDPOINTS
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=os.environ.get("SECRET_KEY"),
@@ -78,6 +79,9 @@ def create_app(config=None, database=None):
         MAIL_FROM=os.environ.get('MAIL_FROM', ''),
         MAIL_ACCOUNTS_ENABLED=os.environ.get('MAIL_ACCOUNTS_ENABLED') == 'true',
         MAIL_ASSIGNMENTS_ENABLED=os.environ.get('MAIL_ASSIGNMENTS_ENABLED') == 'true',
+        MAIL_FEEDBACK_ENABLED=os.environ.get('MAIL_FEEDBACK_ENABLED') == 'true',
+        FEEDBACK_BASE_URL=os.environ.get('FEEDBACK_BASE_URL', 'https://feedback.ecperformance.co.uk'),
+        FEEDBACK_PUBLIC_ENABLED=os.environ.get('FEEDBACK_PUBLIC_ENABLED') == 'true',
         SETUP_KEY=os.environ.get("ADMIN_SETUP_KEY", ""),
         PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL")
         or os.environ.get("RENDER_EXTERNAL_URL"),
@@ -113,6 +117,13 @@ def create_app(config=None, database=None):
     @app.before_request
     def identify():
         g.user = None
+        if is_public_host():
+            if request.path == '/' and request.method == 'GET':
+                return redirect('/feedback', 302)
+            if request.endpoint not in PUBLIC_ENDPOINTS | {'static', 'health'}:
+                abort(404)
+        if request.endpoint in PUBLIC_ENDPOINTS:
+            return  # Public feedback never acquires portal account privileges.
         if request.endpoint in ("static", "health"):
             return
         token = session.get("access")
@@ -140,7 +151,7 @@ def create_app(config=None, database=None):
             "public, max-age=3600" if request.endpoint == "static" else "no-store"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Referrer-Policy"] = "no-referrer" if request.endpoint in PUBLIC_ENDPOINTS else "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://tile.openstreetmap.org; "
@@ -711,6 +722,7 @@ def create_app(config=None, database=None):
 
         app.register_error_handler(code, handler)
     register_navigation(app, database)
+    register_feedback(app, database, protected, page, visitor_limit, throttle)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     register_security_history(app, database, protected, page)

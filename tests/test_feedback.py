@@ -1,0 +1,201 @@
+import re
+from datetime import timedelta
+from unittest.mock import Mock
+
+import pytest
+from bson import ObjectId
+from test_accounts import env, owner as setup_owner, request_member, issue, activate, get, post, BASE
+from test_planning import MEMBERSHIP
+from feedback import now
+
+PUBLIC = 'https://feedback.test'
+
+def owner(app):
+    client = setup_owner(app)
+    app.extensions['feedback'].db.users.update_one({'owner':True},{'$set':{'performance_feedback_approval':True}})
+    return client
+
+
+
+def public_get(c, path='/feedback'):
+    return c.get(path, base_url=PUBLIC)
+
+
+def public_post(c, path, data, form='/feedback'):
+    page = public_get(c, form)
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data)[1].decode()
+    return c.post(path, data={**data, 'csrf_token':csrf}, base_url=PUBLIC,
+                  headers={'Referer': PUBLIC+form})
+
+
+def submit(app, db, **data):
+    app.config.update(FEEDBACK_PUBLIC_ENABLED=True, FEEDBACK_BASE_URL=PUBLIC)
+    c = app.test_client()
+    page = public_get(c)
+    token = re.search(rb'name="submission" value="([^"]+)"', page.data)[1].decode()
+    response = public_post(c, '/feedback', {'submission':token,'name':'Test Submitter',
+        'email':'submitter@example.com','title':'Recurring late departure','body':'Fixture evidence', **data})
+    assert response.status_code == 303, response.data.decode()
+    return c, db.feedback_cases.find_one({'_id': token})
+
+
+def test_public_submission_private_conversation_and_host_isolation(env, monkeypatch):
+    app, db = env
+    send = Mock(side_effect=AssertionError('No automatic emails'))
+    monkeypatch.setattr('feedback_mail.send_reply', send)
+    c, case = submit(app, db)
+    assert case['status']=='Received' and case['reference']=='F0001'
+    page = public_get(c,'/feedback/track')
+    assert b'Fixture evidence' in page.data and page.headers['Referrer-Policy']=='no-referrer'
+    assert b'/planning/plan' not in page.data
+    assert public_get(c,'/').location == '/feedback'
+    for path in ['/login','/register','/setup','/planning/feedback','/workspace','/planning/plan']:
+        assert public_get(c,path).status_code == 404
+    outsider=app.test_client()
+    assert b'Fixture evidence' not in public_get(outsider,'/feedback/track').data
+    assert public_post(outsider,'/feedback/unlock',{'token':case['_id']+'.'+'0'*64},form='/feedback/track').status_code==400
+    token=app.extensions['feedback'].token(case)
+    assert public_post(outsider,'/feedback/unlock',{'token':token},form='/feedback/track').status_code==303
+    assert b'Fixture evidence' in public_get(outsider,'/feedback/track').data
+    assert send.call_count==0
+
+
+def test_duplicate_submission_validation_and_rate_limits(env):
+    app, db=env
+    c,case=submit(app,db)
+    response=public_post(c,'/feedback',{'submission':case['_id'],'name':'Repeat','email':'submitter@example.com','title':'Same','body':'Retry'})
+    assert response.status_code==303 and db.feedback_cases.count_documents({})==1
+    assert public_post(c,'/feedback',{'submission':case['_id'],'website':'spam'}).status_code==400
+    assert public_post(c,'/feedback',{'submission':'forged'}).status_code==400
+    assert c.post('/feedback',base_url=PUBLIC,data={}).status_code==400
+    for i in range(5):
+        if i<4: submit(app,db)
+    # Same address has reached five submissions in this hour (a retry did not count).
+    another=app.test_client(); page=public_get(another)
+    token=re.search(rb'name="submission" value="([^"]+)"',page.data)[1].decode()
+    result=public_post(another,'/feedback',{'submission':token,'name':'Spam','email':'submitter@example.com','title':'Spam','body':'Spam'})
+    assert result.status_code==429
+
+
+def test_permission_grants_immediate_revocation_and_direct_routes(env):
+    app,db=env; admin=owner(app)
+    _,case=submit(app,db)
+    member,user=request_member(app,db); activate(member,issue(admin,user['_id']))
+    paths=['/planning/feedback','/planning/feedback/'+case['_id'], '/planning/feedback/'+case['_id']+'/create/action']
+    for path in paths: assert get(member,path).status_code==403
+    assert b'href="/planning/feedback"' not in get(member,'/workspace').data
+    assert post(admin,'/planning/feedback-access',{'id':str(user['_id']),'enabled':'yes'}).status_code==303
+    for path in paths: assert get(member,path).status_code==200
+    assert b'href="/planning/feedback"' in get(member,'/workspace').data
+    assert get(member,'/planning/feedback-access').status_code==403
+    assert post(admin,'/planning/feedback-access',{'id':str(user['_id']),'enabled':'no'}).status_code==303
+    assert get(member,paths[1]).status_code==403
+    # Being an administrator alone does not grant feedback access.
+    db.users.update_one({'_id':user['_id']},{'$set':{'role':'admin'}})
+    assert get(member,paths[0]).status_code==403
+    assert db.security_events.count_documents({'action':'Performance feedback approval changed'})==2
+
+
+def test_owner_needs_explicit_performance_feedback_approval(env):
+    app, db = env
+    admin = setup_owner(app)
+    assert get(admin, '/planning/feedback').status_code == 403
+    uid = str(db.users.find_one({'owner': True})['_id'])
+    assert get(admin, '/planning/feedback-access').status_code == 200
+    assert post(admin, '/planning/feedback-access', {'id':uid, 'enabled':'yes'}).status_code == 303
+    assert get(admin, '/planning/feedback').status_code == 200
+    assert post(admin, '/planning/feedback-access', {'id':uid, 'enabled':'no'}).status_code == 303
+    assert get(admin, '/planning/feedback').status_code == 403
+
+
+def test_status_notes_private_link_revocation_and_new_details(env):
+    app,db=env; admin=owner(app); submitter,case=submit(app,db)
+    path='/planning/feedback/'+case['_id']
+    data={'revision':case['revision'],'action':'status','status':'Reviewed','note':''}
+    assert post(admin,path,data).status_code==400
+    assert post(admin,path,{**data,'note':'Private review outcome','assigned_to':'invalid'}).status_code==400
+    assert post(admin,path,{**data,'note':'Private review outcome'}).status_code==303
+    case=db.feedback_cases.find_one({'_id':case['_id']})
+    assert post(admin,path,{'revision':case['revision'],'action':'note','body':'CONFIDENTIAL STAFF NOTE'}).status_code==303
+    page=public_get(submitter,'/feedback/track')
+    assert b'CONFIDENTIAL' not in page.data and b'Private review outcome' not in page.data
+    mid=re.search(rb'name="message_id" value="([^"]+)"',page.data)[1].decode()
+    for _ in range(2):
+        assert public_post(submitter,'/feedback/track',{'message_id':mid,'body':'New evidence'},form='/feedback/track').status_code==303
+    assert db.feedback_messages.count_documents({'kind':'submitter'})==1
+    latest=db.feedback_cases.find_one({'_id':case['_id']})
+    assert latest['new_details'] and latest['revision']==case['revision']+2
+    assert post(admin,path,{'revision':case['revision'],'action':'status','status':'Acknowledged'}).status_code==409
+    oldtoken=app.extensions['feedback'].token(latest)
+    assert post(admin,path,{'revision':latest['revision'],'action':'rotate'}).status_code==303
+    assert b'Fixture evidence' not in public_get(submitter,'/feedback/track').data
+    assert public_post(submitter,'/feedback/unlock',{'token':oldtoken},form='/feedback/track').status_code==400
+
+
+@pytest.mark.parametrize('kind',['action','risk','opportunity'])
+def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,kind,monkeypatch):
+    app,db=env; admin=owner(app); _,case=submit(app,db)
+    monkeypatch.setattr(app.extensions['assignments'],'send',Mock(side_effect=AssertionError('No assignment emails')))
+    path='/planning/feedback/'+case['_id']+'/create/'+kind
+    data={**MEMBERSHIP,'source_revision':case['revision'],'title':case['title'],'description':case['body'],'status':'Open'}
+    if kind=='action':
+        data.update(due_date='2027-01-10')
+        assert post(admin,path,data).status_code==400
+        data['owner_contact']='reviewer@example.com'
+    elif kind=='risk':
+        data.update(from_date='2026-12-10',to_date='2027-03-31',inherent_impact=4,inherent_likelihood=4,residual_impact=2,residual_likelihood=2)
+    else:
+        data.update(problem=case['body'],raised_by=case['name'],date_raised='2026-12-10',wsm_area='Recovery',ldg_area='Whole Route',source_organisation='Network Rail',effort_score=3,
+                    right_time_impact='High',t3_impact='High',cancellations_impact='Medium',customer_impact='Low',reputation_impact='Low')
+    response=post(admin,path,data)
+    assert response.status_code==303,response.data.decode()
+    record=db.planning_records.find_one({'source_feedback_id':case['_id']})
+    assert record['source_feedback_reference']==case['reference']
+    assert record['history'][0]['action']=='Created from feedback'
+    case=db.feedback_cases.find_one({'_id':case['_id']})
+    assert case['status']=='Acknowledged' and case['linked_ids']==[record['_id']]
+    assert get(admin,'/planning/record/'+record['_id']).status_code==200
+    # Repeated conversion submission repairs any missing backlink without a duplicate.
+    result=post(admin,path,data,form='/planning/feedback/'+case['_id'])
+    assert result.status_code==303 and db.planning_records.count_documents({'source_feedback_id':case['_id']})==1
+    if kind=='action':
+        db.planning_records.update_one({'_id':record['_id']},{'$set':{'status':'Closed'}})
+        assert b'Closed' in get(admin,'/planning/feedback/'+case['_id']).data
+        assert db.feedback_cases.find_one({'_id':case['_id']})['status']=='Acknowledged'
+
+
+def test_replies_require_explicit_confirmation_use_saved_recipient_and_are_idempotent(env,monkeypatch):
+    app,db=env; admin=owner(app); submitter,case=submit(app,db)
+    app.config.update(MAIL_FEEDBACK_ENABLED=True,RESEND_API_KEY='fixture',MAIL_FROM='portal@example.com')
+    sender=Mock(return_value={'status':'accepted','provider_id':'fixture-message'})
+    monkeypatch.setattr('feedback_mail.send_reply',sender)
+    path='/planning/feedback/'+case['_id']
+    page=get(admin,path); mid=re.search(rb'name="draft_id" value="([^"]+)"',page.data)[1].decode()
+    response=post(admin,path+'/reply',{'draft_id':mid,'body':'Please provide the departure time.'},form=path)
+    assert response.status_code==303 and sender.call_count==0
+    draft_path=response.location
+    assert b'Please provide' not in public_get(submitter,'/feedback/track').data
+    assert post(admin,draft_path,{'mode':'email'}).status_code==400
+    assert post(admin,draft_path,{'mode':'email','confirm':'yes','email':'attacker@example.com'}).status_code==303
+    # A repeated click cannot send the same response again.
+    assert post(admin,draft_path,{'mode':'email','confirm':'yes'}).status_code==303
+    assert sender.call_count==1 and sender.call_args.args[1]['email']=='submitter@example.com'
+    assert b'Please provide' in public_get(submitter,'/feedback/track').data
+    assert db.feedback_messages.find_one({'kind':'reply'})['delivery']=='accepted'
+
+
+def test_disabled_email_and_ambiguous_provider_result(env,monkeypatch):
+    app,db=env; admin=owner(app); _,case=submit(app,db)
+    path='/planning/feedback/'+case['_id']
+    for mode in ['portal','email']:
+        page=get(admin,path); mid=re.search(rb'name="draft_id" value="([^"]+)"',page.data)[1].decode()
+        draft=post(admin,path+'/reply',{'draft_id':mid,'body':'Reviewed.'},form=path).location
+        if mode=='email':
+            assert post(admin,draft,{'mode':mode,'confirm':'yes'}).status_code==409
+            app.config.update(MAIL_FEEDBACK_ENABLED=True,RESEND_API_KEY='fixture',MAIL_FROM='portal@example.com')
+            sender=Mock(return_value={'status':'unconfirmed'})
+            monkeypatch.setattr('feedback_mail.send_reply',sender)
+        assert post(admin,draft,{'mode':mode,'confirm':'yes'}).status_code==303
+        assert post(admin,draft,{'mode':mode,'confirm':'yes'}).status_code==303
+    assert sender.call_count==1
+    assert db.feedback_messages.count_documents({'delivery':'unconfirmed'})==1

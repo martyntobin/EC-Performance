@@ -5,6 +5,7 @@
 ('/settings?section=function','Functions','Manage functions within each organisation.'),
 ('/settings?section=subfunction','Sub-functions','Manage teams and sub-functions.'),
 ('/planning/settings/people','Users and permissions','Manage accounts, roles and reporting access.'),
+('/planning/feedback-access','Performance feedback approval','Choose who can manage feedback.'),
 ('/security-history','Security history','Review account access and permission events.'),
 ('/review','Account approvals','Review requests and prepare activation links.'),
 ('/planning/settings/system_model','System Performance Model','Manage model categories.'),
@@ -22,7 +23,7 @@
 ] %}
 {% set current=request.path+('?section='+request.args.get('section') if request.path=='/settings' and request.args.get('section') else '') %}
 {% if cards %}<div class="settings-home-grid">{% else %}<nav class="settings-tabs" aria-label="Settings sections">{% endif %}
-{% for href,label,description in entries if not cards or href!='/settings' %}
+{% for href,label,description in entries if (not cards or href!='/settings') and (href!='/planning/feedback-access' or g.user.owner) %}
 <a href="{{ href }}" {% if current==href %}aria-current="page"{% endif %}{% if cards %} class="settings-tile"{% endif %}>{{ label }}{% if cards %}<small>{{ description }}</small>{% endif %}</a>
 {% endfor %}
 {% if cards %}</div>{% else %}</nav>{% endif %}

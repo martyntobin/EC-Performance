@@ -7,6 +7,7 @@ from record_references import RecordReferences
 
 
 LABELS = {
+    '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Performance feedback approval',
     '/workspace': 'Overview', '/planning': 'Overview',
     '/planning/route-overview': 'Route overview', '/planning/progress-report': 'Progress report',
     '/planning/subscription-reports': 'Reports', '/planning/reports': 'PBR reports',
@@ -34,6 +35,7 @@ def local_path(value, depth=0):
         if not path.startswith('/') or path.startswith('//'):
             return None
         allowed = path in LABELS or path in ['/planning/' + kind for kind in KINDS]
+        allowed = allowed or bool(re.fullmatch(r'/planning/feedback/[a-f0-9]{32}', path))
         allowed = allowed or bool(re.fullmatch(r'/planning/(?:record|reports)/[A-Za-z0-9_-]{1,200}', path))
         if not allowed:
             return None
@@ -83,6 +85,9 @@ def describe(path):
     kind = parts.path.removeprefix('/planning/')
     if kind in KINDS:
         return 'My '+KINDS[kind].lower() if kind in ('plan','risk','action') and args.get('view') != 'all' else KINDS[kind]
+    if parts.path.startswith('/planning/feedback/'):
+        case = current_app.extensions['feedback'].cases.find_one({'_id': parts.path.rsplit('/',1)[-1]}, {'reference':1})
+        return case.get('reference') if case else None
     if parts.path.startswith('/planning/record/'):
         record = current_app.extensions['navigation_db'].planning_records.find_one(
             {'_id': parts.path.rsplit('/', 1)[-1]}, {'reference': 1, 'kind': 1})

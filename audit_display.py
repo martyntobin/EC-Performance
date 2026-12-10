@@ -11,6 +11,7 @@ LABELS = {'location_mode':'Location method','location_id':'Rail location code','
     'accountable_id':'Accountable','responsible_id':'Responsible','lead_id':'Performance lead','owner_id':'Owner',
     'accountable_email':'Accountable','responsible_email':'Responsible','lead_email':'Performance lead','owner_email':'Owner',
     'period_id':'Completion period','system_model_id':'System Performance Model','plan_id':'Linked plan',
+    'source_feedback_reference':'Source feedback',
     'source_problem_id':'Source problem statement','forum_id':'Forum','wsm_area':'Whole System Performance Model Category',
     'ldg_area':'Performance Region','location_detail':'Specific location','headcodes':'Headcodes','headcode_operator_id':'Headcode operator','headcode_services':'Headcodes and operators','source_organisation':'Organisation','t3_impact':'Time to 3 impact',
     'reputation_impact':'Reputational and stakeholder impact','flags':'Plan flags','due_date':'Due date','original_period_id':'Original completion period',
@@ -64,6 +65,7 @@ def _format_record_history(record, db):
         created = event.get('action','').startswith('Created')
         changes=[]
         for key in keys:
+            if key == 'source_feedback_id': continue
             old,new=before.get(key),after.get(key)
             if old==new or (old in EMPTY and new in EMPTY): continue
             if key in ('headcodes','headcode_operator_id') and 'headcode_services' in keys: continue
