@@ -18,6 +18,7 @@ from flask import (Blueprint, abort, current_app, flash, g, redirect,
                    render_template, request, session, url_for)
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from werkzeug.exceptions import NotFound
 
 from assignments import normalise_email
 from headcodes import (compatibility_fields, decorate_services, form_rows,
@@ -254,14 +255,29 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         return {'feedback_location': {**values, **decorate_services(values, units)},
                 'feedback_regions': region_labels(db)}
 
+    def submission_token(*, fresh=False):
+        # Retain a small, signed-session allowlist for open tabs and POST retries.
+        # The current token alone used to bind every later form to the first case.
+        current = session.get('feedback_submission')
+        issued = list(session.get('feedback_submissions', []))
+        if current and current not in issued:
+            issued.append(current)  # Accept forms opened before this change.
+        token = uuid.uuid4().hex if fresh or not current else current
+        if token not in issued:
+            issued.append(token)
+        session['feedback_submission'] = token
+        session['feedback_submissions'] = issued[-8:]
+        return token
+
     def recover_submission():
         # A rejected POST must never save a case. Re-render the submitted values
         # with fresh form credentials so the user can review and submit again.
         visitor_limit('feedback-form-refresh', 30)
-        token = session.get('feedback_submission') or uuid.uuid4().hex
-        session['feedback_submission'] = token
+        token = submission_token(fresh=True)
+        attachment_notice = ' Please select your attachments again.' if any(
+            file.filename for file in request.files.getlist('attachments')) else ''
         return public_page('form', submission=token,
-            error='Your feedback has not been submitted. The form has been refreshed and your entries are still below. Please check them and press Submit feedback again.'), 400
+            error='Your feedback has not been submitted. The form has been refreshed and your entries are still below. Please check them and press Submit feedback again.'+attachment_notice), 400
 
     @bp.errorhandler(413)
     def upload_too_large(error):
@@ -284,13 +300,18 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         if not app.config.get('FEEDBACK_PUBLIC_ENABLED'):
             abort(404)
         error = None
-        token = session.get('feedback_submission') or uuid.uuid4().hex
-        session['feedback_submission'] = token
+        token = submission_token()
+        if request.method == 'GET' and (request.args.get('new') == '1' or
+                service.cases.find_one({'_id': token}, {'_id': 1})):
+            # A blank form must represent new feedback, even if the earlier case
+            # was closed or deleted. POST retries still use their original token.
+            token = submission_token(fresh=True)
         if request.method == 'POST':
             visitor_limit('feedback-submit', 12,)
             if request.form.get('website'):
                 abort(400)
-            if request.form.get('submission') != token:
+            token = request.form.get('submission', '')
+            if token not in session['feedback_submissions']:
                 return recover_submission()
             try:
                 response_requested = request.form.get('response_requested') == 'yes'
@@ -317,6 +338,8 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 data.update(**location_payload(location_form),
                             **service_payload(request.form, {}, db.org_units))
                 existing = service.cases.find_one({'_id': token})
+                if existing and existing.get('deleted'):
+                    return recover_submission()
                 if not existing:
                     uploads = feedback_attachments.validate_uploads(request.files.getlist('attachments'))
                     if email:
@@ -339,14 +362,15 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                         service.cases.insert_one(case)
                     except DuplicateKeyError:
                         pass  # The same browser submission has already been saved.
-                case = service.finish_events(service.get(token))
+                try:
+                    case = service.finish_events(service.get(token))
+                except NotFound:
+                    # A manager may have deleted the case during this request.
+                    return recover_submission()
                 session['feedback_access'] = {'id': token, 'version': case['access_version']}
                 return redirect(url_for('feedback.track', received='1'), 303)
             except ValueError as exc:
                 error = str(exc)
-        if request.args.get('new') == '1' and request.method == 'GET':
-            token = uuid.uuid4().hex
-            session['feedback_submission'] = token
         return public_page('form', error=error, submission=token), (400 if error else 200)
 
     @bp.post('/feedback/unlock')
