@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from threading import Lock
 import mongomock
 from pymongo.errors import DuplicateKeyError
 import pytest
@@ -9,9 +10,18 @@ from test_planning import create, MEMBERSHIP
 from test_problem_statements import DATA
 
 
-def test_atomic_unique_stable_references_and_missing_record_race():
+def test_atomic_unique_stable_references_and_missing_record_race(monkeypatch):
     db=mongomock.MongoClient().test
     refs=RecordReferences(db);refs.create_index()
+    # MongoDB returns the value from the same atomic update. Mongomock instead
+    # reads it in a separate operation, which can see another thread's increment.
+    # Emulate that database guarantee while retaining concurrent application calls.
+    counter_lock=Lock()
+    counter_update=refs.counters.find_one_and_update
+    def atomic_counter_update(*args, **kwargs):
+        with counter_lock:
+            return counter_update(*args, **kwargs)
+    monkeypatch.setattr(refs.counters,'find_one_and_update',atomic_counter_update)
     def insert(i):
         record=refs.prepare({'_id':str(i),'kind':'risk'})
         db.planning_records.insert_one(record)

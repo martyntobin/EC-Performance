@@ -1,0 +1,9 @@
+<section class="route-map-section" aria-labelledby="rail-map-heading">
+  <div class="route-map-heading"><h2 id="rail-map-heading">{{ kinds[kind] }} on the rail map</h2><button class="secondary" type="button" data-fit-map>Fit visible records</button></div>
+  <p class="muted">Showing all {{ kinds[kind]|lower }} matching the search and filters above, across every results page. Select a pin to view the records at that location.</p>
+  <p class="muted" data-map-summary role="status">{{ total }} records match your filters. Only records with known coordinates are plotted.</p>
+  <div class="rail-map route-record-map" data-route-map data-records-url="{{ map_details_url }}" role="region" aria-label="{{ kinds[kind] }} matching your filters on the railway"></div>
+  <div hidden data-map-records="{{ map_records|tojson|forceescape }}"></div>
+  <button type="button" class="secondary" data-show-unmapped>View records without map pins</button>
+  <section data-unmapped-panel hidden aria-label="Records without map pins"><h3>Records without map pins</h3><div data-unmapped-records></div></section>
+</section>

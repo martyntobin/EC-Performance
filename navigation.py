@@ -14,7 +14,7 @@ LABELS = {
     '/planning/import-review': 'Import review', '/settings': 'Settings',
 }
 KINDS = {'plan': 'Plans', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Problem statements'}
-QUERY_KEYS = {'q', 'view', 'mine', 'page', 'archived', 'outstanding', 'org_id', 'function_id',
+QUERY_KEYS = {'q', 'view', 'mine', 'map', 'page', 'archived', 'outstanding', 'org_id', 'function_id',
               'types', 'types_set', 'headcode', 'headcode_operator', 'subfunction_id', 'system_model_id', 'wsm_area', 'ldg_area', 'status', 'plan_id',
               'area', 'type', 'model', 'rag', 'period_id', 'section', 'system', 'date_from', 'date_to', 'forum_id', 'owner'}
 

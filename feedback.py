@@ -545,13 +545,18 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         managers = [p for p in db.users.find({'status': 'active'}, {'name':1,'status':1,'role':1,'owner':1,'performance_feedback_approval':1}).sort('name', 1) if can_manage(p)]
         linked = service.linked(fid)
         names = {str(p['_id']):p['name'] for p in db.users.find({}, {'name':1})}
+        notifications = list(service.mail.find({'feedback_id':fid}))
+        audit_entries = [{'kind':'change','at':e['at'],'event':e} for e in case.get('history',[])]
+        audit_entries.extend({'kind':'email','at':n.get('finished_at') or n.get('attempted_at') or n['created'],
+                              'notification':n} for n in notifications)
+        audit_entries.sort(key=lambda entry:entry['at'].replace(tzinfo=timezone.utc) if entry['at'].tzinfo is None else entry['at'], reverse=True)
         return staff_page('detail', title=case['reference'], case=case, managers=managers,
              messages=list(service.messages.find({'feedback_id': fid}).sort('created', 1)),
              linked=linked, linked_kinds={r['kind'] for r in linked if not r.get('feedback_review')}, names=names,
              outstanding_actions=service.outstanding_actions(fid),
              draft_id=uuid.uuid4().hex, response_due_date=response_due(case),
              response_due_display=datetime.fromisoformat(response_due(case)).strftime('%d %b %Y'),
-             notifications=list(service.mail.find({'feedback_id':fid}).sort('created',1)), error=error), (400 if error else 200)
+             audit_entries=audit_entries, error=error), (400 if error else 200)
 
     @bp.route('/planning/feedback/<fid>/delete', methods=['GET', 'POST'])
     @staff
@@ -603,7 +608,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             service.mail.update_one({'_id':delivery['_id'],'status':'sending'}, {'$set':{
                 'status':result['status'],'provider_id':result.get('provider_id',''),'finished_at':now(),
                 'failure_reason':result.get('failure_reason',''),'http_status':result.get('http_status')}})
-            flash('Acknowledgement retry processed. Check Email updates for the result.')
+            flash('Acknowledgement retry processed. Check the audit history for the email update.')
             return redirect(url_for('feedback.detail',fid=fid),303)
         return staff_page('retry_ack',title='Retry acknowledgement',case=case,delivery=delivery,
             response_due_display=datetime.fromisoformat(response_due(case)).strftime('%d %b %Y'))

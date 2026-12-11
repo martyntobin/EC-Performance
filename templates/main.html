@@ -50,9 +50,9 @@
               content="Account access for East Coast performance planning.">
         <title>{{ pagetitles.get(view,'Account access') }} · Performance Planning Portal</title>
         <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261208-plan-list1') }}">
-        {% if view=='planning' or (view=='feedback' and feedback_screen=='manual') %}<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='rail_maps.css',v='20261210-feedback-map') }}"><script src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}" defer></script><script src="{{ url_for('static',filename='rail_maps.js',v='20261210-feedback-map') }}" defer></script><script src="{{ url_for('static',filename='headcodes.js',v='20261209-headcodes3') }}" defer></script>{% endif %}
-        <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261210-linked-work') }}">
-        {% if view=='feedback' %}<script src="{{ url_for('static',filename='feedback.js',v='20261210-linked-work') }}" defer></script>{% endif %}
+        {% if view=='planning' or (view=='feedback' and feedback_screen=='manual') %}<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='rail_maps.css',v='20261211-filtered-map') }}"><script src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}" defer></script><script src="{{ url_for('static',filename='rail_maps.js',v='20261211-filtered-map') }}" defer></script><script src="{{ url_for('static',filename='headcodes.js',v='20261209-headcodes3') }}" defer></script>{% endif %}
+        <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261211-feedback-layout') }}">
+        {% if view=='feedback' %}<script src="{{ url_for('static',filename='feedback.js',v='20261211-feedback-layout') }}" defer></script>{% endif %}
         <script src="{{ url_for('static',filename='portal.js',v='20261208-progress1') }}" defer></script>
         <script src="{{ url_for('static',filename='navigation.js',v='20261208-progress1') }}" defer></script>
         {% if view=='users' %}<link rel="stylesheet" href="{{ url_for('static',filename='users.css') }}?v=20261210-users">{% endif %}

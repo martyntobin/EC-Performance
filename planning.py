@@ -414,6 +414,9 @@ def register_planning(app, db, hierarchy, protected, page):
             abort(400)
         source=list(records.find({'_id':{'$in':ids},'archived':False,
             'kind':{'$in':['plan','risk','opportunity']}}, SUMMARY_EXCLUSIONS))
+        return map_record_details(source,ids,include_feedback=True)
+
+    def map_record_details(source, ids, *, include_feedback=False):
         loaded=load_summary_data(db, source)
         config=rules()
         items=[]
@@ -426,7 +429,7 @@ def register_planning(app, db, hierarchy, protected, page):
                 'owner':(r.get('raised_by') or 'Not recorded') if r['kind']=='opportunity' else r['owner_name'],
                 'location':r['specific_location'],'region':r['performance_region'],'headcodes':r['headcodes_with_operators'],
                 'url':nav_url('planning.detail',rid=r['_id'])})
-        for r in route_feedback(ids,loaded):
+        for r in route_feedback(ids,loaded) if include_feedback else []:
             items.append({'id':r['_id'],'reference':r['reference'],'title':r['title'],'kind':'feedback',
                 'status':r['route_status'],'rag':None,'explanation':'','owner':r['route_owner'],
                 'location':r['specific_location'],'region':r['performance_region'],'headcodes':r['headcodes_with_operators'],
@@ -626,6 +629,15 @@ def register_planning(app, db, hierarchy, protected, page):
             query = {'$and': [query, {'$or': [{'title': search}, {'reference': search}]}]}
         return query
 
+    @bp.get('/planning/<kind>/map-records')
+    @protected
+    def list_map_records(kind):
+        if kind not in ('plan','risk','opportunity'): abort(404)
+        ids=list(dict.fromkeys(request.args.getlist('id')))
+        if not ids or len(ids)>25 or any(not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',rid) for rid in ids): abort(400)
+        source=list(records.find({'$and':[listing_query(kind),{'_id':{'$in':ids}}]},SUMMARY_EXCLUSIONS))
+        return map_record_details(source,ids)
+
     @bp.get('/planning/<kind>')
     @protected
     def listing(kind):
@@ -635,12 +647,26 @@ def register_planning(app, db, hierarchy, protected, page):
         mine_only=kind in ('plan','risk','action') and request.args.get('view')!='all'
         count = records.count_documents(query)
         index = max(1, min(request.args.get('page', 1, type=int), 100000))
-        data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
+        map_view = request.args.get('map')=='1' and kind in ('plan','risk','opportunity')
+        map_records = []
+        if map_view:
+            source = list(records.find(query,SUMMARY_EXCLUSIONS))
+            loaded, config = load_summary_data(db,source), rules()
+            data = [decorate(r,config=config,loaded=loaded) for r in source]
+            map_records = [{'id':r['_id'],'kind':kind,'lat':r['map_latitude'],'lon':r['map_longitude'],
+                            'location':r['specific_location']} for r in data]
+        else:
+            data = [decorate(r) for r in records.find(query).sort('updated', -1).skip((index - 1) * 30).limit(30)]
+        filter_args = {key:request.args[key] for key in ('q','view','mine','archived','outstanding','org_id',
+            'function_id','subfunction_id','system_model_id','wsm_area','ldg_area','status','plan_id') if key in request.args}
+        map_toggle_url = url_for('planning.listing',kind=kind,**filter_args,**({'page':index} if index>1 else {}),**({} if map_view else {'map':'1'}))
         def page_url(n):
             return url_for('planning.listing', kind=kind, **{**request.args.to_dict(), 'page': n})
         toggle_args={k:v for k,v in request.args.items() if k not in ('page','mine','view')}
         toggle_url=url_for('planning.listing',kind=kind,view='all' if mine_only else 'mine',**toggle_args)
         return render('list', mine_only=mine_only, toggle_url=toggle_url, title=('My '+KINDS[kind].lower() if mine_only else KINDS[kind]), kind=kind, items=data, total=count, number=index,
+                      map_view=map_view, map_toggle_url=map_toggle_url, map_records=map_records,
+                      map_details_url=url_for('planning.list_map_records',kind=kind,**filter_args) if map_view else '',
                       action_owners=action_owner_choices() if kind=='action' else [],
                       action_forums=list(lookups.find({'kind':'forum'},{'name':1,'active':1}).sort('name',1)) if kind=='action' else [],
                       prev_url=page_url(index-1) if index > 1 else None, next_url=page_url(index+1) if index * 30 < count else None)

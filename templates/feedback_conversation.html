@@ -1,0 +1,17 @@
+<section id="feedback-conversation" class="work-card feedback-conversation-panel">
+  <div class="feedback-conversation-heading">
+    <div><h2 id="feedback-conversation-title" tabindex="-1">Conversation with sender</h2><p class="muted">{{ case.reference }} · {{ submitter_name(case) }}{% if case.email %} · {{ case.email }}{% endif %}</p></div>
+    <button type="button" class="secondary" data-close-feedback-conversation hidden aria-label="Close conversation">Close</button>
+  </div>
+  <div class="feedback-conversation-content">
+    <p class="muted">Only published responses appear in the submitter’s private conversation. Internal notes stay with the management team.</p>
+    {% for m in messages %}<article class="feedback-message"><strong>{{ 'Submitter' if m.kind=='submitter' else m.name }}</strong><small>{{ m.created.strftime('%d %b %Y, %H:%M') }} UTC · {{ 'Draft — not shared' if m.visibility=='draft' else 'Shared with submitter' }}</small><p class="prose">{{ m.body }}</p>{{ attachment_list(m.get('attachments',[]),case._id) }}{% if m.kind=='reply' %}<small>Notification: {{ {'draft':'Not sent','accepted':'Accepted by email provider; delivery not confirmed','unconfirmed':'Outcome unknown — check provider before sending another notification','sending':'Sending / outcome pending','published':'No email sent','disabled':'Email disabled'}.get(m.delivery,m.delivery) }}</small>{% if m.delivery=='draft' %}<a href="{{ url_for('feedback.reply',fid=case._id,mid=m._id) }}">Review and send</a>{% endif %}{% endif %}</article>{% else %}<p class="muted">No replies yet.</p>{% endfor %}
+    <form action="{{ url_for('feedback.prepare_reply',fid=case._id) }}" method="post" enctype="multipart/form-data" class="stack feedback-conversation-compose">
+      {{ csrf() }}<input type="hidden" name="draft_id" value="{{ draft_id }}">
+      <label class="field"><span>Response to {{ submitter_name(case) }}</span><textarea name="body" rows="5" required maxlength="5000"></textarea></label>
+      {% include 'feedback_attachment_fields.html' %}
+      <p class="muted">Review the response and attachments before confirming how to share them.</p>
+      <button class="primary">Review response</button>
+    </form>
+  </div>
+</section>

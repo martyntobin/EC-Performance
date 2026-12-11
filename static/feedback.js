@@ -1,4 +1,36 @@
 (() => {
+  const conversation = document.getElementById('feedback-conversation');
+  const conversationOpener = document.querySelector('[data-open-feedback-conversation]');
+  if (conversation && conversationOpener && typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function') {
+    // Keep the inline conversation as a fallback; enhance it without replacing
+    // its form, so closing and reopening retains text and selected attachments.
+    const dialog = document.createElement('dialog');
+    dialog.id = 'feedback-conversation-dialog';
+    dialog.className = 'feedback-conversation-dialog';
+    dialog.setAttribute('aria-labelledby', 'feedback-conversation-title');
+    conversation.before(dialog);
+    dialog.append(conversation);
+    const close = conversation.querySelector('[data-close-feedback-conversation]');
+    close.hidden = false;
+    conversationOpener.hidden = false;
+    conversationOpener.addEventListener('click', () => {
+      dialog.showModal();
+      conversation.querySelector('h2').focus({preventScroll:true});
+    });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('keydown', event => {
+      if (event.key !== 'Tab') return;
+      const controls = [...dialog.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')]
+        .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+      const first = controls[0], last = controls.at(-1);
+      if (!first) return;
+      if (!controls.includes(document.activeElement) || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    });
+    dialog.addEventListener('close', () => conversationOpener.focus({preventScroll:true}));
+  }
   const filesInput = document.querySelector('[data-feedback-files]');
   if (filesInput) {
     const list = document.querySelector('[data-feedback-file-list]');

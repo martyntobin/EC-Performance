@@ -47,7 +47,9 @@
         const params=new URLSearchParams({return_to:location.pathname+location.search});
         requested.forEach(id=>params.append('id',id));
         try {
-          const response=await fetch(mapElement.dataset.recordsUrl+'?'+params,{credentials:'same-origin'});
+          const url=new URL(mapElement.dataset.recordsUrl,location.origin);
+          params.forEach((value,key)=>url.searchParams.append(key,value));
+          const response=await fetch(url,{credentials:'same-origin'});
           if(!response.ok || response.redirected)throw Error();
           const data=await response.json();
           data.records.forEach(r=>{
@@ -70,7 +72,7 @@
     }
     function redraw() {
       markers.clearLayers();
-      const selected=new Set(checks.filter(c=>c.checked).map(c=>c.value));
+      const selected=new Set(checks.length ? checks.filter(c=>c.checked).map(c=>c.value) : records.map(r=>r.kind));
       const visible=records.filter(r=>selected.has(r.kind));
       const groups=new Map();let plotted=0;unmapped=[];
       visible.forEach(r=>{
@@ -116,7 +118,7 @@
       document.querySelectorAll('[data-operator-column]').forEach(column=>{column.hidden=![...column.querySelectorAll('[data-headcode]')].some(row=>!row.hidden);});
       document.querySelector('[data-headcode-empty]').hidden=count>0;
     }
-    search.addEventListener('input',filterHeadcodes);issues.addEventListener('change',filterHeadcodes);
+    search?.addEventListener('input',filterHeadcodes);issues?.addEventListener('change',filterHeadcodes);
   }
   pickers.forEach(picker=>{
     const mode=picker.querySelector('[data-location-mode]'),search=picker.querySelector('[data-location-search]'),results=picker.querySelector('[data-location-results]');
