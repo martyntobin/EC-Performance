@@ -140,3 +140,18 @@ body:has(.feedback-conversation-dialog[open]){overflow:hidden}
 .feedback-progress.is-waiting{--progress-active:#805c0b;--progress-soft:#fff0c8}
 .feedback-pause-icon{width:10px;height:12px;border-left:3px solid currentColor;border-right:3px solid currentColor}
 @media(max-width:560px){.feedback-progress{padding:1rem}.feedback-progress-heading{margin-bottom:.8rem}.feedback-progress-steps{grid-template-columns:1fr;gap:.65rem}.feedback-progress-step{flex-direction:row;text-align:left;gap:.75rem;min-height:32px}.feedback-progress-step:not(:last-child)::after{left:15px;top:36px;width:2px;height:calc(100% - 28px)}.feedback-progress-label small{display:inline;margin-left:.5rem}.feedback-progress-note{text-align:left}}
+
+.feedback-chat-thread{display:flex;flex-direction:column;gap:1.25rem;list-style:none;padding:0;margin:1.25rem 0 1.5rem}
+.feedback-chat-message{display:flex;flex-direction:column;align-items:flex-start;gap:.3rem;align-self:flex-start;max-width:80%;min-width:0;margin:0}
+.feedback-chat-message.is-outgoing{align-self:flex-end;align-items:flex-end}
+.feedback-chat-author{font-size:.75rem;font-weight:650;color:#425c68;overflow-wrap:anywhere}.feedback-chat-author>span{font-weight:400}
+.feedback-chat-bubble{border-radius:18px 18px 18px 4px;background:#edf1f4;color:#183648;padding:.85rem 1rem;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.feedback-chat-bubble>.prose{font-size:.94rem;line-height:1.55;margin:0;white-space:pre-wrap}
+.feedback-chat-message.is-outgoing .feedback-chat-bubble{border-radius:18px 18px 4px 18px;background:#0864bd;color:#fff}
+.feedback-chat-bubble a,.feedback-chat-bubble .feedback-attachments small{color:inherit}
+.feedback-chat-bubble .feedback-attachments{margin:.75rem 0 0}.feedback-chat-bubble .feedback-attachments h3{color:inherit}
+.feedback-chat-meta{font-size:.7rem;line-height:1.45;color:#5d727c;overflow-wrap:anywhere}.is-outgoing>.feedback-chat-meta,.is-outgoing>.feedback-chat-author{text-align:right}
+.feedback-chat-message.is-draft .feedback-chat-bubble{background:#fff7e5;color:#674b17;border:1px dashed #ba9446}
+.feedback-chat-draft{display:block;font-size:.75rem;margin-bottom:.4rem}.feedback-chat-review{display:inline-block;font-size:.82rem;font-weight:650;margin-top:.6rem}
+.feedback-conversation-compose{border-top:1px solid #dce4e9;padding-top:1.25rem}
+@media(max-width:560px){.feedback-chat-message{max-width:90%}.feedback-chat-bubble{padding:.75rem .85rem}.feedback-chat-bubble>.prose{font-size:.9rem}}

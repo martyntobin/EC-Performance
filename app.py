@@ -114,8 +114,13 @@ def create_app(config=None, database=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
     @app.before_request
     def feedback_upload_limits():
-        # Run before CSRFProtect reads multipart data. Other forms retain their
-        # existing small request limit; only feedback accepts file uploads.
+        # Run before CSRFProtect reads form data. PBR has several bounded text
+        # sections; allow their URL-encoded Unicode content at the field limits.
+        if request.method == 'POST' and request.endpoint == 'planning.pbr':
+            request.max_content_length = 256 * 1024
+            request.max_form_memory_size = 256 * 1024
+            request.max_form_parts = 50
+        # Other forms retain their small limit; only feedback processes uploads.
         upload_endpoint = (request.endpoint in ('feedback.submit', 'feedback.track') and app.config.get('FEEDBACK_PUBLIC_ENABLED')) or request.endpoint in ('feedback.review', 'feedback.prepare_reply', 'feedback.manual')
         if request.method == 'POST' and upload_endpoint:
             from feedback_attachments import MAX_REQUEST_BYTES

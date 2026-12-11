@@ -5,7 +5,21 @@
   </div>
   <div class="feedback-conversation-content">
     <p class="muted">Only published responses appear in the submitter’s private conversation. Internal notes stay with the management team.</p>
-    {% for m in messages %}<article class="feedback-message"><strong>{{ 'Submitter' if m.kind=='submitter' else m.name }}</strong><small>{{ m.created.strftime('%d %b %Y, %H:%M') }} UTC · {{ 'Draft — not shared' if m.visibility=='draft' else 'Shared with submitter' }}</small><p class="prose">{{ m.body }}</p>{{ attachment_list(m.get('attachments',[]),case._id) }}{% if m.kind=='reply' %}<small>Notification: {{ {'draft':'Not sent','accepted':'Accepted by email provider; delivery not confirmed','unconfirmed':'Outcome unknown — check provider before sending another notification','sending':'Sending / outcome pending','published':'No email sent','disabled':'Email disabled'}.get(m.delivery,m.delivery) }}</small>{% if m.delivery=='draft' %}<a href="{{ url_for('feedback.reply',fid=case._id,mid=m._id) }}">Review and send</a>{% endif %}{% endif %}</article>{% else %}<p class="muted">No replies yet.</p>{% endfor %}
+    <ol class="feedback-chat-thread" aria-label="Conversation messages">
+      <li class="feedback-chat-message is-incoming">
+        <span class="feedback-chat-author">{{ submitter_name(case) }} <span>· Submitted feedback</span></span>
+        <div class="feedback-chat-bubble"><p class="prose">{{ case.body }}</p>{{ attachment_list(case.get('attachments',[]),case._id) }}</div>
+        <small class="feedback-chat-meta">{{ (case.get('received_at') or case.created).strftime('%d %b %Y, %H:%M') }} UTC</small>
+      </li>
+      {% for m in messages %}
+      <li class="feedback-chat-message {{ 'is-incoming' if m.kind=='submitter' else 'is-outgoing' }}{% if m.visibility=='draft' %} is-draft{% endif %}">
+        <span class="feedback-chat-author">{{ submitter_name(case) if m.kind=='submitter' else m.name }}{% if m.kind!='submitter' %}<span> · Performance team</span>{% endif %}</span>
+        <div class="feedback-chat-bubble">{% if m.visibility=='draft' %}<strong class="feedback-chat-draft">Draft — not shared</strong>{% endif %}<p class="prose">{{ m.body }}</p>{{ attachment_list(m.get('attachments',[]),case._id) }}{% if m.kind=='reply' and m.delivery=='draft' %}<a class="feedback-chat-review" href="{{ url_for('feedback.reply',fid=case._id,mid=m._id) }}">Review and send</a>{% endif %}</div>
+        <small class="feedback-chat-meta">{{ m.created.strftime('%d %b %Y, %H:%M') }} UTC{% if m.visibility!='draft' and m.kind!='submitter' %} · Shared with submitter{% endif %}</small>
+        {% if m.kind=='reply' %}<small class="feedback-chat-meta">{{ {'draft':'Not sent','accepted':'Accepted by email provider; delivery not confirmed','unconfirmed':'Outcome unknown — check provider before sending another notification','sending':'Sending / outcome pending','published':'No email sent','disabled':'Email disabled'}.get(m.delivery,m.delivery) }}</small>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
     <form action="{{ url_for('feedback.prepare_reply',fid=case._id) }}" method="post" enctype="multipart/form-data" class="stack feedback-conversation-compose">
       {{ csrf() }}<input type="hidden" name="draft_id" value="{{ draft_id }}">
       <label class="field"><span>Response to {{ submitter_name(case) }}</span><textarea name="body" rows="5" required maxlength="5000"></textarea></label>

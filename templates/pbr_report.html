@@ -1,0 +1,14 @@
+<p class="intro">{{ report.org }} / {{ report.function }} · {{ report.card.period.name }} · Version {{ report.version }}</p>
+<p class="muted">Generated {{ report.created.strftime('%d %b %Y %H:%M') }} UTC by {{ report.author }}. This snapshot does not change when source records are edited.</p>
+<div class="actions no-print"><button class="secondary" type="button" data-print>Print / save PDF</button><a href="{{ url_for('planning.report',rid=report._id,format='csv') }}">CSV records</a><a href="{{ url_for('planning.report',rid=report._id,format='json') }}">Full report data (JSON)</a></div>
+{{ scorecards(card) }}
+<section class="work-card pbr-section"><h2>2. High-Level Performance Summary</h2><p class="prose">{{ report.summary }}</p></section>
+<section class="work-card pbr-section"><h2>{{ '3. Key actions and activities achieved' if report.get('format_version',1)>=2 else 'Achievements and next actions' }}</h2><ol>{% for a in report.achievements if a %}<li class="prose">{{ a }}</li>{% else %}<li class="muted">None recorded.</li>{% endfor %}</ol></section>
+{% if report.get('format_version',1)>=2 %}
+<section class="work-card pbr-section"><h2>4. Key actions and activities planned</h2><ol>{% for a in report.planned_activities if a %}<li class="prose">{{ a }}</li>{% else %}<li class="muted">None recorded.</li>{% endfor %}</ol></section>
+<section class="work-card pbr-section"><h2>5. Feedback, questions and challenges</h2><ol>{% for a in report.period_feedback if a %}<li class="prose">{{ a }}</li>{% else %}<li class="muted">None recorded.</li>{% endfor %}</ol></section>
+{% endif %}
+<h2>{{ '6. Risks' if report.get('format_version',1)>=2 else 'Highlighted risks' }}</h2>
+{% set highlighted = report.get('highlighted_risks',report.snapshot|selectattr('_id','in',report.selected_risks)|list) %}
+{% for r in highlighted %}<article class="work-card pbr-section"><h3>{{ r.get('reference','') }} · {{ r.title }} {{ badge(r.rag,r.get('rag_explanation','')) }}</h3><p class="muted">{{ r.org }} / {{ r.function }}{% if r.org_id!=report.org_id or r.function_id!=report.function_id %} · Included from another business area; excluded from this area’s RAG totals.{% endif %}</p><p class="prose">{{ r.description }}</p><p class="prose"><strong>Controls:</strong> {{ r.control }}</p></article>{% else %}<p class="muted">No risks selected.</p>{% endfor %}
+<h2>Record snapshot</h2><p class="muted">The values below are frozen for the reporting business area. Record links open the current live version. The CSV also includes any highlighted risks from other areas.</p>{{ table(report.snapshot) }}

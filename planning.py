@@ -1357,6 +1357,32 @@ def register_planning(app, db, hierarchy, protected, page):
                 error=str(exc)
         return render('subscription_reports',title='Reports',values=values,error=error),400 if error else 200
 
+    def pbr_risk_choices(args):
+        query = {'kind':'risk', 'archived':False}
+        search = args.get('q','').strip()[:150]
+        wider = args.get('more') == '1'
+        if wider and len(search) < 2:
+            return {'risks':[], 'more':False, 'message':'Search by title or reference to find risks across all business areas.'}
+        if not wider:
+            explicit = any(key in args for key in ('org_id','function_id'))
+            business = {key:args.get(key,'') if explicit else g.user.get(key,'') or '' for key in ('org_id','function_id')}
+            if not all(business.values()):
+                return {'risks':[], 'more':False, 'message':'Choose a business and business area above to see its risks.'}
+            query.update(business)
+        if search:
+            query['$or'] = [{'title':{'$regex':re.escape(search),'$options':'i'}}, {'reference':{'$regex':re.escape(search),'$options':'i'}}]
+        found = list(records.find(query, {'title':1,'reference':1,'org':1,'function':1,'status':1}).sort([('title',1),('_id',1)]).limit(9))
+        return {'risks':found[:8], 'more':len(found)>8,
+                'message':('Showing the first eight matches. Refine your search to find others.' if len(found)>8 else
+                           'No matching risks.' if not found else 'Select up to four risks.')}
+
+    @bp.get('/planning/reports/risk-options')
+    @protected
+    def pbr_risks():
+        if g.user['role'] != 'admin' and not (g.user['role']=='member' and g.user.get('pbr_access')):
+            abort(403)
+        return pbr_risk_choices(request.args)
+
     @bp.route('/planning/reports', methods=['GET', 'POST'])
     @protected
     def pbr():
@@ -1373,29 +1399,56 @@ def register_planning(app, db, hierarchy, protected, page):
                 period_id = request.form.get('period_id', '')
                 if not periods.find_one({'_id': period_id}):
                     raise ValueError('Select a reporting period.')
-                summary = text(request.form, 'summary', 'Performance summary', True)
-                achievements = [text(request.form, f'achievement{i}', f'Achievement / action {i}', maximum=1500) for i in range(1, 5)]
+                summary = text(request.form, 'summary', 'High-level performance summary', True)
+                def entries(prefix, label, maximum):
+                    allowed = {f'{prefix}{i}' for i in range(1,maximum+1)}
+                    if any(re.fullmatch(prefix+r'\d+',key) and key not in allowed and request.form.get(key,'').strip() for key in request.form):
+                        raise ValueError(f'Enter no more than {maximum} {label.lower()} entries.')
+                    return [text(request.form,f'{prefix}{i}',f'{label} {i}',maximum=1500) for i in range(1,maximum+1)]
+                achievements = entries('achievement','Achieved activity',4)
+                planned = entries('planned','Planned activity',2)
+                feedback = entries('feedback','Feedback, question or challenge',2)
                 selected = list(dict.fromkeys(request.form.getlist('risks')))
+                typed_refs = [value.upper() for value in re.split(r'[,\s]+',text(request.form,'risk_references','Risk references',maximum=100)) if value]
+                if typed_refs:
+                    matched = {r['reference']:r['_id'] for r in records.find({'kind':'risk','archived':False,'reference':{'$in':typed_refs}}, {'reference':1})}
+                    if any(value not in matched for value in typed_refs):
+                        raise ValueError('Enter valid risk references, separated by commas.')
+                    selected = list(dict.fromkeys(selected+[matched[value] for value in typed_refs]))
                 if len(selected) > 4:
                     raise ValueError('Choose no more than four risks.')
+                chosen = list(records.find({'_id':{'$in':selected},'kind':'risk','archived':False}))
+                if len(chosen) != len(selected):
+                    raise ValueError('One of the selected risks is unavailable. Remove it and choose another risk.')
                 args = {'org_id': org_id, 'function_id': function_id, 'period_id': period_id}
                 card, scoped = scorecard(args)
-                risk_ids = {r['_id'] for r in scoped if r['kind'] == 'risk'}
-                if not set(selected) <= risk_ids:
-                    raise ValueError('Choose risks within the selected organisation and function.')
+                pids = period_context(period_id)[2]
+                snapshot = [{k:v for k,v in decorate(r,pids,card['rules']).items() if k not in ('history','comments')} for r in scoped]
+                captured = {r['_id']:r for r in snapshot}
+                for r in chosen:
+                    if r['_id'] not in captured:
+                        captured[r['_id']] = {k:v for k,v in decorate(r,pids,card['rules']).items() if k not in ('history','comments')}
                 scope = f'{org_id}/{function_id}/{period_id}'
                 counter = db.planning_counters.find_one_and_update({'_id': scope}, {'$inc': {'value': 1}}, upsert=True, return_document=ReturnDocument.AFTER)
                 report = {'_id': uuid.uuid4().hex, 'scope': scope, 'org_id': org_id, 'function_id': function_id,
                     'org': org['name'], 'function': fn['name'], 'period_id': period_id, 'version': counter['value'],
                     'created': stamp(), 'author': g.user['name'], 'summary': summary, 'achievements': achievements, 'selected_risks': selected,
-                    'card': card, 'snapshot': [{k: v for k, v in decorate(r, period_context(period_id)[2], card['rules']).items() if k not in ('history','comments')} for r in scoped]}
+                    'format_version':2, 'planned_activities':planned, 'period_feedback':feedback,
+                    'highlighted_risks':[captured[rid] for rid in selected], 'card':card, 'snapshot':snapshot}
                 reports.insert_one(report)
                 return redirect(url_for('planning.report', rid=report['_id']), 303)
             except (ValueError, HierarchyError) as exc:
                 error = str(exc)
         query = {k: request.args[k] for k in ('org_id','function_id','period_id') if request.args.get(k)}
+        source = request.form if request.method=='POST' else request.args
+        explicit = any(key in source for key in ('org_id','function_id'))
+        business = {key:source.get(key,'') if explicit else g.user.get(key,'') or '' for key in ('org_id','function_id')}
+        selected_ids = list(dict.fromkeys(request.form.getlist('risks')))
+        selected_docs = {r['_id']:r for r in records.find({'_id':{'$in':selected_ids},'kind':'risk'}, {'title':1,'reference':1,'org':1,'function':1,'status':1})}
+        selected_risks = [selected_docs.get(rid,{'_id':rid,'title':'Unavailable risk — remove this selection','reference':'','org':'','function':''}) for rid in selected_ids]
         return render('reports', title='Period business review', report_list=list(reports.find(query, {'snapshot': 0}).sort('created', -1).limit(100)),
-                      risks=list(records.find({'kind': 'risk', 'archived': False}).sort('title', 1)), error=error), 400 if error else 200
+                      pbr_business=business, risk_choices=pbr_risk_choices(business), selected_risks=selected_risks,
+                      error=error), 400 if error else 200
 
     @bp.get('/planning/reports/<rid>')
     @protected
@@ -1407,7 +1460,9 @@ def register_planning(app, db, hierarchy, protected, page):
             return Response(json.dumps(report, default=str, indent=2), mimetype='application/json', headers={'Content-Disposition': f'attachment; filename="pbr-{rid}.json"'})
         if request.args.get('format') == 'csv':
             rows = [['Record', 'Title', 'Status', 'RAG', 'Organisation', 'Function', 'Sub-function', 'System Performance Model']]
-            rows.extend([[r['kind'], r['title'], r.get('status',''), r.get('rag',''),r.get('org',''),r.get('function',''),r.get('subfunction',''),r.get('system_model_name','Unclassified')] for r in report['snapshot']])
+            ids = {r['_id'] for r in report['snapshot']}
+            exported = report['snapshot'] + [r for r in report.get('highlighted_risks',[]) if r['_id'] not in ids]
+            rows.extend([[r['kind'], r['title'], r.get('status',''), r.get('rag',''),r.get('org',''),r.get('function',''),r.get('subfunction',''),r.get('system_model_name','Unclassified')] for r in exported])
             return csv_response(rows, f'pbr-{rid}.csv')
         return render('report', title='Period business review', report=report, card=report['card'])
 
