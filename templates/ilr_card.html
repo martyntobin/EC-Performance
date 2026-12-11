@@ -13,11 +13,12 @@
 <details class="ilr-edit ilr-remove"><summary>Remove</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" data-ilr-save>{{ board_fields(review,'remove_theme',card.id) }}<label class="check"><input name="confirm" value="yes" type="checkbox" required> Remove this theme</label><button class="secondary small">Remove theme</button><p role="status" data-save-status></p></form></details>
 </article>
 {% elif card_kind=='recommendation' %}
-<article class="ilr-card ilr-recommendation" data-card="recommendation-{{ card.id }}" data-themes="{{ card.theme_ids|join(' ') }}">
-<span class="ilr-status">{{ card.status }}</span><p class="prose ilr-recommendation-text">{{ card.text }}</p>
-<div class="ilr-card-meta"><span>{% for p in people if p._id|string==card.owner_id %}{{ p.name }}{% else %}Unassigned owner{% endfor %}</span><span>{{ card.due_date or 'No target date' }}</span></div>
+<article class="ilr-card ilr-recommendation" id="recommendation-{{ card.id }}" data-card="recommendation-{{ card.id }}" data-themes="{{ card.theme_ids|join(' ') }}">
+<p class="prose ilr-recommendation-text">{{ card.text }}</p>
 <div class="ilr-tags" data-theme-tags>{% for t in review.themes if t.id in card.theme_ids %}<span>{{ t.title }}</span>{% endfor %}</div>
-<details class="ilr-edit"><summary>Edit recommendation</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" class="stack" data-ilr-save>{{ board_fields(review,'recommendation',card.id) }}{{ recommendation_fields(review,people,rec_statuses,card) }}<button class="secondary small">Save recommendation</button><p role="status" data-save-status></p></form></details>
+<div class="ilr-recommendation-actions"><a class="button secondary small" href="{{ url_for('planning.ilr_create_action',rid=review._id,recommendation_id=card.id,return_to=url_for('ilr.detail',rid=review._id,_anchor='recommendation-'+card.id)) }}">Create action</a></div>
+{% if recommendation_actions.get(card.id) %}<div class="ilr-linked-actions"><strong>Linked actions</strong>{% for action in recommendation_actions[card.id] %}<a href="{{ url_for('planning.detail',rid=action._id,return_to=url_for('ilr.detail',rid=review._id,_anchor='recommendation-'+card.id)) }}">{{ action.reference }} · {{ action.title }}</a>{% endfor %}</div>{% endif %}
+<details class="ilr-edit"><summary>Edit recommendation</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" class="stack" data-ilr-save>{{ board_fields(review,'recommendation',card.id) }}{{ recommendation_fields(review,card) }}<button class="secondary small">Save recommendation</button><p role="status" data-save-status></p></form></details>
 <details class="ilr-edit ilr-remove"><summary>Remove</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" data-ilr-save>{{ board_fields(review,'remove_recommendation',card.id) }}<label class="check"><input name="confirm" value="yes" type="checkbox" required> Remove this recommendation</label><button class="secondary small">Remove recommendation</button><p role="status" data-save-status></p></form></details>
 </article>
 {% endif %}

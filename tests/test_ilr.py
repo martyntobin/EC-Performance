@@ -117,7 +117,7 @@ def test_themes_recommendations_assignment_and_stale_edits(setup):
     assert board(creator,db,review,'recommendation',text='Standardise the handover',theme_ids=[theme['id']],
                  owner_id=str(people[1][0]['_id']),due_date='2027-01-15',status='Agreed').status_code==303
     assert board(creator,db,review,'remove_theme',id=theme['id'],confirm='yes').status_code==400
-    assert board(creator,db,review,'recommendation',text='Invalid date',due_date='not-a-date').status_code==400
+    assert board(creator,db,review,'recommendation',text='Invalid theme',theme_ids=['forged']).status_code==400
     assert board(creator,db,review,'notes',meeting_notes='Meeting decision: adopt the revised handover.').status_code==303
     assert db.planning_records.count_documents({})==0 and db.ilr_mail.count_documents({})==0
     current=db.ilr_reviews.find_one({'_id':review['_id']});assert current['response_themes'][aid]==[theme['id']]
@@ -127,6 +127,80 @@ def test_themes_recommendations_assignment_and_stale_edits(setup):
     rec=current['recommendations'][0]
     assert board(creator,db,review,'remove_recommendation',id=rec['id'],confirm='yes').status_code==303
     assert board(creator,db,review,'remove_theme',id=theme['id'],confirm='yes').status_code==303
+
+
+def test_recommendation_creates_linked_action_with_private_source_and_safe_retries(setup):
+    from html import unescape
+    from test_planning import MEMBERSHIP
+    app,db,creator,people=setup
+    for person,_ in people:
+        db.users.update_one({'_id':person['_id']},{'$set':MEMBERSHIP})
+    review,_=create(creator,db,people[0][0],people[1][0],title='Private incident title')
+    participant=unlock(app,review,review['participants'][0]);answer(participant,review,db,body='Private participant evidence')
+    board(creator,db,review,'recommendation',text='Publish a recovery decision checklist')
+    review=db.ilr_reviews.find_one({'_id':review['_id']});rec=review['recommendations'][0]
+    assert not {'owner_id','due_date','status'} & rec.keys()
+    path=f"/planning/ilr/{review['_id']}/recommendations/{rec['id']}/create-action"
+    destination=f"/planning/ilr/{review['_id']}#recommendation-{rec['id']}"
+    for client in (people[0][1],people[2][1]):
+        assert get(client,path).status_code==404
+    page=get(people[1][1],path)
+    assert page.status_code==200 and rec['text'] in page.text
+    assert 'Private participant evidence' not in page.text and 'Private incident title' not in page.text
+    token=unescape(re.search(r'name="ilr_creation_token" value="([^"]+)"',page.text)[1])
+    values={'ilr_creation_token':token,'title':'Recovery checklist','description':rec['text'],
+            'due_date':'2027-01-15','owner_id':str(people[0][0]['_id']),'status':'Open',**MEMBERSHIP}
+    assert post(creator,path,values).status_code==400  # A token belongs to its facilitator.
+    result=post(people[1][1],path,values)
+    assert result.status_code==303 and result.location==destination
+    action=db.planning_records.find_one({'source_ilr_id':review['_id']})
+    assert action['source_ilr_recommendation_id']==rec['id'] and action['owner_id']==str(people[0][0]['_id'])
+    assert action['reference'].startswith('A') and action['due_date']=='2027-01-15' and action['status']=='Open'
+    assert 'Private participant evidence' not in str(action) and 'Private incident title' not in str(action)
+    assert not db.ilr_reviews.find_one({'_id':review['_id']}).get('pending_actions')
+    assert post(people[1][1],path,values).status_code==303
+    assert db.planning_records.count_documents({'source_ilr_id':review['_id']})==1
+    html=get(creator,f"/planning/ilr/{review['_id']}").text
+    assert action['reference'] in html and 'Linked actions' in html
+    assert board(creator,db,review,'recommendation',id=rec['id'],text='Revised checklist recommendation').status_code==303
+    assert action['reference'] in get(creator,f"/planning/ilr/{review['_id']}").text
+    assert board(creator,db,review,'remove_recommendation',id=rec['id'],confirm='yes').status_code==400
+    assert 'Source recommendation:' in get(creator,'/planning/record/'+action['_id']).text
+    assert 'Source recommendation:' not in get(people[2][1],'/planning/record/'+action['_id']).text
+    assert get(people[2][1],f"/planning/ilr/{review['_id']}").status_code==404
+    assert db.ilr_mail.count_documents({})==0
+
+
+def test_recommendation_action_recovers_interrupted_creation_and_rejects_stale_form(setup,monkeypatch):
+    from test_planning import MEMBERSHIP
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0])
+    board(creator,db,review,'recommendation',text='Improve station handover')
+    review=db.ilr_reviews.find_one({'_id':review['_id']});rec=review['recommendations'][0]
+    # Previously captured delivery metadata stays in history/storage, but is no longer editable on the board.
+    db.ilr_reviews.update_one({'_id':review['_id']},{'$set':{'recommendations.0.owner_id':str(people[0][0]['_id']),
+        'recommendations.0.due_date':'2027-01-01','recommendations.0.status':'Agreed'}})
+    board(creator,db,review,'recommendation',id=rec['id'],text='Improved handover',status='forged',due_date='bad')
+    saved=db.ilr_reviews.find_one({'_id':review['_id']})['recommendations'][0]
+    assert saved['status']=='Agreed' and saved['due_date']=='2027-01-01'
+    path=f"/planning/ilr/{review['_id']}/recommendations/{rec['id']}/create-action"
+    def form_values():
+        html=get(creator,path).text
+        token=re.search(r'name="ilr_creation_token" value="([^"]+)"',html)[1]
+        return {'ilr_creation_token':token,'title':'Improve station handover','due_date':'2027-02-01','status':'Open',**MEMBERSHIP}
+    stale=form_values();board(creator,db,review,'notes',meeting_notes='New decision')
+    assert post(creator,path,stale).status_code==409 and db.planning_records.count_documents({})==0
+    values=form_values();original=db.planning_records.update_one
+    def interrupted(*args,**kwargs):
+        raise RuntimeError('Simulated database interruption')
+    monkeypatch.setattr(db.planning_records,'update_one',interrupted)
+    with pytest.raises(RuntimeError,match='Simulated database interruption'):
+        post(creator,path,values)
+    assert len(db.ilr_reviews.find_one({'_id':review['_id']})['pending_actions'])==1
+    monkeypatch.setattr(db.planning_records,'update_one',original)
+    assert get(creator,f"/planning/ilr/{review['_id']}").status_code==200
+    assert db.planning_records.count_documents({'source_ilr_id':review['_id']})==1
+    assert post(creator,path,values).status_code==303
+    assert db.planning_records.count_documents({'source_ilr_id':review['_id']})==1
 
 
 def test_creator_controls_access_and_closed_expired_tampered_links_fail(setup):

@@ -5,7 +5,7 @@ import re
 import secrets
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
 
@@ -24,7 +24,6 @@ DEFAULT_QUESTIONS = [
     ('What made the response or recovery harder? Consider information, decisions, coordination and resources.', False),
     ('What should change to prevent a recurrence or improve the response next time?', True),
 ]
-RECOMMENDATION_STATUSES = ('Proposed', 'Agreed', 'In progress', 'Complete')
 
 
 def now():
@@ -59,7 +58,18 @@ class ILR:
     def get(self, rid):
         review = self.reviews.find_one({'_id': rid, **self.scope()})
         if not review: abort(404)
+        if review.get('pending_actions'):
+            self.sync_actions(review)
+            review = self.reviews.find_one({'_id': rid, **self.scope()})
+            if not review: abort(404)
         return review
+
+    def linked_actions(self, review):
+        grouped = {}
+        for action in self.db.planning_records.find({'kind': 'action', 'source_ilr_id': review['_id']},
+                {'reference': 1, 'title': 1, 'source_ilr_recommendation_id': 1}).sort('created', 1):
+            grouped.setdefault(action['source_ilr_recommendation_id'], []).append(action)
+        return grouped
 
     def people(self):
         return list(self.db.users.find({'status': 'active', 'role': {'$in': ['member', 'admin']}},
@@ -155,8 +165,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
         return checked
 
     def staff_page(screen, **kwargs):
-        return page('ilr', ilr_screen=screen, title=kwargs.pop('title', 'Incident Learning Review (ILR)'),
-                    rec_statuses=RECOMMENDATION_STATUSES, **kwargs)
+        return page('ilr', ilr_screen=screen, title=kwargs.pop('title', 'Incident Learning Review (ILR)'), **kwargs)
 
     @bp.get('/planning/ilr')
     @staff
@@ -220,6 +229,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
         people = service.people()
         return {'review': review, 'answers': answers, 'responses': responses, 'people': people,
                 'selected_question': selected_question, 'visible_answer_count': visible_answers,
+                'recommendation_actions': service.linked_actions(review),
                 'names': {str(p['_id']): p['name'] for p in people},
                 'mail': {m['_id']: m for m in service.mail.find({'review_id': review['_id']})},
                 'questionnaire_link': lambda p: service.link(review, p)}
@@ -264,16 +274,9 @@ def register_ilr(app, db, protected, page, visitor_limit):
                 else:
                     selected = list(dict.fromkeys(request.form.getlist('theme_ids')))
                     if not set(selected)<=set(t['id'] for t in review['themes']): raise ValueError('Choose themes from this ILR.')
-                    status = request.form.get('status', 'Proposed')
-                    if status not in RECOMMENDATION_STATUSES: raise ValueError('Choose a recommendation status.')
-                    owner = request.form.get('owner_id', '')
-                    if owner: service.selected_people([owner])
-                    due = request.form.get('due_date', '')
-                    if due:
-                        try: date.fromisoformat(due)
-                        except ValueError: raise ValueError('Enter a valid target date.')
-                    card = {'id': identity or uuid.uuid4().hex, 'text': text(request.form, 'text', 'Recommendation', 3000),
-                            'theme_ids': selected, 'owner_id': owner, 'due_date': due, 'status': status}
+                    # Retain any earlier delivery metadata without showing or editing it here.
+                    card = {**(old or {}), 'id': identity or uuid.uuid4().hex,
+                            'text': text(request.form, 'text', 'Recommendation', 3000), 'theme_ids': selected}
                 entries = [card if item['id']==identity else item for item in entries] if old else entries+[card]
                 review = service.update(review, {key: entries}, service.event(action.title()+(' updated' if old else ' added'),
                     str((old or {}).get('title') or (old or {}).get('text') or '')+' → '+str(card.get('title') or card.get('text'))))
@@ -283,6 +286,9 @@ def register_ilr(app, db, protected, page, visitor_limit):
                 key = 'themes' if action=='remove_theme' else 'recommendations'
                 old = next((item for item in review[key] if item['id']==identity), None)
                 if not old: abort(404)
+                if key=='recommendations' and (service.linked_actions(review).get(identity) or
+                        any(a.get('source_ilr_recommendation_id')==identity for a in review.get('pending_actions', []))):
+                    raise ValueError('This recommendation has linked actions. Keep it to preserve their source; you can edit its wording.')
                 if key=='themes' and (any(identity in ids for ids in review['response_themes'].values()) or
                                       any(identity in rec['theme_ids'] for rec in review['recommendations'])):
                     raise ValueError('Unassign responses and recommendations from this theme before removing it.')
@@ -321,7 +327,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
             else: abort(400)
             if json_requested:
                 fragment = render_template('ilr_card.html', card_kind=card_kind, card=card, review=review,
-                    people=service.people(), rec_statuses=RECOMMENDATION_STATUSES) if card and not remove else ''
+                    recommendation_actions=service.linked_actions(review)) if card and not remove else ''
                 return {'revision': review['revision'], 'kind': card_kind, 'id': (card or {}).get('id', identity),
                         'html': fragment, 'remove': remove, 'themes': review['themes']}
             flash('ILR updated.')

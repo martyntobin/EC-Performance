@@ -124,6 +124,7 @@ def register_planning(app, db, hierarchy, protected, page):
     records.create_index([('kind', 1), ('archived', 1), ('updated', -1)])
     records.create_index([('plan_id', 1), ('kind', 1)])
     records.create_index([('owner_id', 1), ('kind', 1)])
+    records.create_index([('source_ilr_id', 1), ('kind', 1)])
     periods.create_index([('year', 1), ('number', 1)], unique=True)
     reports.create_index([('scope', 1), ('version', 1)], unique=True)
     for period in json.loads((Path(__file__).parent / 'data/periods.json').read_text()):
@@ -977,6 +978,70 @@ def register_planning(app, db, hierarchy, protected, page):
                       record=None, values=values, source_feedback=case, feedback_review=review, feedback_creation_token=creation_token, error=error,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1))), (400 if error else 200)
 
+    def sync_ilr_actions(review):
+        # The source review holds each prepared action until its insert and queueing finish.
+        # A retry or reopening the review safely completes an interrupted creation.
+        for action in review.get('pending_actions', []):
+            records.update_one({'_id': action['_id']}, {'$setOnInsert': action}, upsert=True)
+            assignments.queue_record(action['_id'], send=False)
+            db.ilr_reviews.update_one({'_id': review['_id']}, {'$pull': {'pending_actions': {'_id': action['_id']}}})
+
+    app.extensions['ilr'].sync_actions = sync_ilr_actions
+
+    @bp.route('/planning/ilr/<rid>/recommendations/<recommendation_id>/create-action', methods=['GET', 'POST'])
+    @editor
+    def ilr_create_action(rid, recommendation_id):
+        ilr = app.extensions['ilr']
+        review = ilr.get(rid)
+        recommendation = next((item for item in review['recommendations'] if item['id']==recommendation_id), None)
+        if not recommendation: abort(404)
+        destination = url_for('ilr.detail', rid=rid, _anchor='recommendation-'+recommendation_id)
+        signer = URLSafeSerializer(current_app.secret_key, salt='ilr-recommendation-action')
+        if request.method=='POST':
+            creation_token = request.form.get('ilr_creation_token', '')
+            try:
+                identity = signer.loads(creation_token)
+                if (identity['review']!=rid or identity['recommendation']!=recommendation_id or
+                        identity['by']!=str(g.user['_id'])): abort(400)
+                action_id = identity['id']
+            except (BadSignature, KeyError, TypeError): abort(400)
+            if records.find_one({'_id': action_id, 'source_ilr_id': rid,
+                                 'source_ilr_recommendation_id': recommendation_id}):
+                return redirect(destination, 303)
+            if identity['revision']!=review['revision']: abort(409)
+        else:
+            action_id = uuid.uuid4().hex
+            creation_token = signer.dumps({'id': action_id, 'review': rid, 'recommendation': recommendation_id,
+                                           'by': str(g.user['_id']), 'revision': review['revision']})
+        error = None
+        values = {**(hierarchy.profile(g.user) or {}), 'title': recommendation['text'][:200],
+                  'description': recommendation['text'], 'status': 'Open'}
+        if request.method=='POST':
+            values = request.form
+            try:
+                value = payload('action', request.form)
+                if value['status']!='Open': raise ValueError('Create the action as Open so its progress can be tracked.')
+                value.update(source_ilr_id=rid, source_ilr_reference=review['reference'],
+                             source_ilr_recommendation_id=recommendation_id)
+                note = text(request.form, 'comment', 'Comment')
+                record = references.prepare({'_id': action_id, 'kind': 'action', **value,
+                    'revision': 1, 'archived': False, 'created': stamp(), 'updated': stamp(),
+                    'created_by': str(g.user['_id']),
+                    'comments': [{'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}] if note else [],
+                    'history': [event('Created from ILR recommendation', after=value, message=note)],
+                    'assignment_events': assignments.events(value, None, g.user)})
+                review = ilr.update(review, {'pending_actions': review.get('pending_actions', [])+[record]},
+                    ilr.event('Action created from recommendation', record['reference']+' · '+record['title']))
+                sync_ilr_actions(review)
+                flash('Action '+record['reference']+' created and linked to the recommendation.')
+                return redirect(destination, 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        return render('form', title='Create action from recommendation', kind='action', record=None, values=values,
+                      source_ilr=review, ilr_creation_token=creation_token,
+                      source_ilr_url=destination, error=error,
+                      plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1))), (400 if error else 200)
+
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
     @editor
     def create(kind):
@@ -1159,7 +1224,10 @@ def register_planning(app, db, hierarchy, protected, page):
         linked = [decorate(r) for r in records.find(linked_query).sort('updated', -1)] if record['kind'] == 'plan' else []
         parent = records.find_one({'_id': record.get('plan_id')}) if record.get('plan_id') else None
         feedback_links = list(db.feedback_cases.find({'$or':[{'_id':{'$in':list(record.get('feedback_ids',[]))+([record['source_feedback_id']] if record.get('source_feedback_id') else [])}},{'linked_ids':rid}], 'deleted':{'$ne':True}}, {'reference':1})) if can_manage_feedback() else []
+        source_ilr = db.ilr_reviews.find_one({'_id': record.get('source_ilr_id'), **app.extensions['ilr'].scope()},
+                                           {'reference': 1}) if record.get('source_ilr_id') else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent, linked_feedback=feedback_links,
+                      source_ilr=source_ilr,
                       source_problem=records.find_one({'_id':record.get('source_problem_id'), 'kind':'opportunity'}) if record.get('source_problem_id') else None,
                       plan_timeline=build_timeline(record, linked, list(periods.find()), today()) if record['kind']=='plan' else None)
 

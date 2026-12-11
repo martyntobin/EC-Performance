@@ -9,3 +9,6 @@
 @media print{.ilr-response-filter label,.ilr-response-filter button{display:none}}
 @media(min-width:801px){.ilr-card-list{max-height:min(70vh,760px);overflow:auto;overscroll-behavior:contain;padding-right:3px}.ilr-meeting .ilr-card-list{max-height:calc(100dvh - 330px);min-height:200px}}
 @media print{.ilr-card-list,.ilr-meeting .ilr-card-list{max-height:none;overflow:visible;min-height:0}}
+
+.ilr-recommendation-actions{margin-top:.9rem}.ilr-linked-actions{display:grid;gap:.45rem;margin-top:.9rem;font-size:.8rem;overflow-wrap:anywhere}.ilr-linked-actions strong{font-size:.75rem;color:#627783}
+@media print{.ilr-recommendation-actions{display:none}}
