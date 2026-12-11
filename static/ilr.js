@@ -71,7 +71,7 @@
   responseFilter.querySelector('[data-question-apply]').hidden = true;
   let selectedTheme = '', busy = false;
   document.addEventListener('input', event => {
-    const form = event.target.closest('form[data-ilr-save]');
+    const form = event.target.closest('form[data-ilr-save], form[data-ilr-create-action]');
     if (form) dirty.add(form);
   });
   addEventListener('beforeunload', event => {
@@ -141,7 +141,7 @@
     filter();
   }
   document.addEventListener('submit', async event => {
-    const form = event.target.closest('[data-ilr-save]');
+    const form = event.target.closest('[data-ilr-save], [data-ilr-create-action]');
     if (!form) return;
     event.preventDefault();
     const status = form.querySelector('[data-save-status]');
@@ -155,13 +155,29 @@
       const data = await response.json();
       if (!response.ok) throw Error(data.error || 'Could not save. Your text is still here.');
       dirty.delete(form);
-      if (data.kind) {
+      if (data.actions_html !== undefined) {
+        const recommendation = form.closest('.ilr-recommendation');
+        recommendation.querySelector('[data-recommendation-actions]').innerHTML = data.actions_html;
+        form.reset();
+        const token = form.elements.ilr_creation_token;
+        token.value = data.creation_token; token.defaultValue = data.creation_token;
+        status.textContent = 'Action created and linked.';
+        form.closest('details').open = false;
+        recommendation.querySelector('[data-recommendation-actions] a:last-child')?.focus();
+      } else if (data.kind) {
         const key = data.kind+'-'+data.id, old = [...board.querySelectorAll('[data-card]')].find(card => card.dataset.card === key);
         if (data.remove) old?.remove();
         else {
           const template = document.createElement('template'); template.innerHTML = data.html.trim();
           const card = template.content.firstElementChild;
-          if (old) old.replaceWith(card);
+          if (old) {
+            // Editing a recommendation must not discard an action being drafted inside it.
+            const actionDraft = old.querySelector('[data-ilr-create-action]');
+            if (actionDraft && dirty.has(actionDraft)) {
+              card.querySelector('.ilr-add-action')?.replaceWith(actionDraft.closest('.ilr-add-action'));
+            }
+            old.replaceWith(card);
+          }
           else {
             const list = board.querySelector('[data-card-list="'+data.kind+'"]');
             list.querySelector('[data-empty]')?.remove(); list.append(card);
@@ -170,8 +186,8 @@
         }
       } else status.textContent = 'Saved';
       document.querySelectorAll('input[name=revision]').forEach(input => {input.value = data.revision;input.defaultValue = data.revision;});
-      updateThemes(data.themes);
-      document.querySelector('[data-board-status]').textContent = 'Saved';
+      if (data.themes) updateThemes(data.themes);
+      document.querySelector('[data-board-status]').textContent = data.actions_html !== undefined ? 'Action created and linked.' : 'Saved';
     } catch (error) {status.textContent = error.message;status.setAttribute('role','alert');}
     finally {busy = false;if (button) button.disabled = false;}
   });

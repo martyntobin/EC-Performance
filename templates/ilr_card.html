@@ -1,4 +1,4 @@
-{% from 'ilr_macros.html' import board_fields, theme_options, recommendation_fields %}
+{% from 'ilr_macros.html' import csrf, board_fields, theme_options, recommendation_fields %}
 {% if card_kind=='answer' %}
 <article class="ilr-card ilr-answer" data-card="answer-{{ card.id }}" data-question="{{ card.question_id }}" data-themes="{{ card.theme_ids|join(' ') }}" {% if selected_question and card.question_id!=selected_question.id %}hidden{% endif %}>
 <div class="ilr-card-meta"><strong>{{ card.name }}</strong><time>{{ card.at.strftime('%d %b %Y, %H:%M') }}</time></div>
@@ -16,8 +16,19 @@
 <article class="ilr-card ilr-recommendation" id="recommendation-{{ card.id }}" data-card="recommendation-{{ card.id }}" data-themes="{{ card.theme_ids|join(' ') }}">
 <p class="prose ilr-recommendation-text">{{ card.text }}</p>
 <div class="ilr-tags" data-theme-tags>{% for t in review.themes if t.id in card.theme_ids %}<span>{{ t.title }}</span>{% endfor %}</div>
-<div class="ilr-recommendation-actions"><a class="button secondary small" href="{{ url_for('planning.ilr_create_action',rid=review._id,recommendation_id=card.id,return_to=url_for('ilr.detail',rid=review._id,_anchor='recommendation-'+card.id)) }}">Create action</a></div>
-{% if recommendation_actions.get(card.id) %}<div class="ilr-linked-actions"><strong>Linked actions</strong>{% for action in recommendation_actions[card.id] %}<a href="{{ url_for('planning.detail',rid=action._id,return_to=url_for('ilr.detail',rid=review._id,_anchor='recommendation-'+card.id)) }}">{{ action.reference }} · {{ action.title }}</a>{% endfor %}</div>{% endif %}
+<section class="ilr-recommendation-actions" aria-label="Actions for this recommendation">
+<div data-recommendation-actions>{% include 'ilr_recommendation_actions.html' %}</div>
+<details class="ilr-add-action"><summary>+ Add action</summary>
+<form method="post" action="{{ url_for('planning.ilr_create_action',rid=review._id,recommendation_id=card.id) }}" class="stack" data-ilr-create-action>
+{{ csrf() }}<input type="hidden" name="ilr_creation_token" value="{{ ilr_action_token(review,card) }}"><input type="hidden" name="status" value="Open">
+{% for key in ['org_id','function_id','subfunction_id'] %}<input type="hidden" name="{{ key }}" value="{{ g.user.get(key,'') }}">{% endfor %}
+<label class="field"><span>Action</span><input name="title" required maxlength="200" value="{{ card.text[:200] }}"></label>
+<label class="field"><span>Owner</span><input name="owner_contact" list="ilr-action-owners" maxlength="254" placeholder="Search name or email" autocomplete="off"></label>
+<label class="field"><span>Due date</span><input name="due_date" type="date" required></label>
+<label class="field"><span>Action details (optional)</span><textarea name="description" maxlength="5000" rows="3">{{ card.text }}</textarea></label>
+<small class="muted">Saved actions are visible in the planning workspace.</small>
+<button type="submit" class="primary small">Create action</button><p role="status" data-save-status></p>
+</form></details></section>
 <details class="ilr-edit"><summary>Edit recommendation</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" class="stack" data-ilr-save>{{ board_fields(review,'recommendation',card.id) }}{{ recommendation_fields(review,card) }}<button class="secondary small">Save recommendation</button><p role="status" data-save-status></p></form></details>
 <details class="ilr-edit ilr-remove"><summary>Remove</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" data-ilr-save>{{ board_fields(review,'remove_recommendation',card.id) }}<label class="check"><input name="confirm" value="yes" type="checkbox" required> Remove this recommendation</label><button class="secondary small">Remove recommendation</button><p role="status" data-save-status></p></form></details>
 </article>

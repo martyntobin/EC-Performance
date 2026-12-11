@@ -13,6 +13,7 @@ from bson import ObjectId
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from itsdangerous import URLSafeSerializer
 
 import ilr_mail
 
@@ -102,6 +103,11 @@ class ILR:
     def link(self, review, participant):
         return self.app.config['PUBLIC_BASE_URL'].rstrip('/')+'/ilr/respond#'+self.token(review, participant)
 
+    def action_token(self, review, recommendation):
+        return URLSafeSerializer(self.app.secret_key, salt='ilr-recommendation-action').dumps({
+            'id': uuid.uuid4().hex, 'review': review['_id'], 'recommendation': recommendation['id'],
+            'by': str(g.user['_id']), 'revision': review['revision']})
+
     def event(self, action, detail='', actor=None):
         actor = actor or g.user
         return {'at': now(), 'name': actor['name'], 'by': str(actor['_id']), 'action': action, 'detail': detail}
@@ -159,7 +165,8 @@ def register_ilr(app, db, protected, page, visitor_limit):
     app.extensions['ilr'] = service
     asset_versions = {name: hashlib.sha256((Path(app.static_folder) / name).read_bytes()).hexdigest()[:16]
                       for name in ('ilr.js', 'ilr.css')}
-    app.context_processor(lambda: {'ilr_asset_versions': asset_versions, 'can_manage_ilr': can_manage(getattr(g, 'user', None))})
+    app.context_processor(lambda: {'ilr_asset_versions': asset_versions, 'can_manage_ilr': can_manage(getattr(g, 'user', None)),
+                                  'ilr_action_token': service.action_token})
     bp = Blueprint('ilr', __name__)
 
     def staff(handler):

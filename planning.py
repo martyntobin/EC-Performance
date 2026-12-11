@@ -997,6 +997,15 @@ def register_planning(app, db, hierarchy, protected, page):
         if not recommendation: abort(404)
         destination = url_for('ilr.detail', rid=rid, _anchor='recommendation-'+recommendation_id)
         signer = URLSafeSerializer(current_app.secret_key, salt='ilr-recommendation-action')
+        json_requested = request.accept_mimetypes.best=='application/json'
+        def created_response():
+            if json_requested:
+                current = ilr.get(rid)
+                return {'revision': current['revision'], 'recommendation_id': recommendation_id,
+                        'actions_html': render_template('ilr_recommendation_actions.html', review=current,
+                            card=recommendation, recommendation_actions=ilr.linked_actions(current)),
+                        'creation_token': ilr.action_token(current, recommendation)}
+            return redirect(destination, 303)
         if request.method=='POST':
             creation_token = request.form.get('ilr_creation_token', '')
             try:
@@ -1007,8 +1016,10 @@ def register_planning(app, db, hierarchy, protected, page):
             except (BadSignature, KeyError, TypeError): abort(400)
             if records.find_one({'_id': action_id, 'source_ilr_id': rid,
                                  'source_ilr_recommendation_id': recommendation_id}):
-                return redirect(destination, 303)
-            if identity['revision']!=review['revision']: abort(409)
+                return created_response()
+            # This creates a child; it never overwrites the recommendation. Other
+            # meeting edits may happen while it is being drafted. The source must
+            # still exist, and ilr.update below protects the concurrent link write.
         else:
             action_id = uuid.uuid4().hex
             creation_token = signer.dumps({'id': action_id, 'review': rid, 'recommendation': recommendation_id,
@@ -1033,9 +1044,10 @@ def register_planning(app, db, hierarchy, protected, page):
                 review = ilr.update(review, {'pending_actions': review.get('pending_actions', [])+[record]},
                     ilr.event('Action created from recommendation', record['reference']+' · '+record['title']))
                 sync_ilr_actions(review)
-                flash('Action '+record['reference']+' created and linked to the recommendation.')
-                return redirect(destination, 303)
+                if not json_requested: flash('Action '+record['reference']+' created and linked to the recommendation.')
+                return created_response()
             except (ValueError, HierarchyError) as exc:
+                if json_requested: return {'error': str(exc)}, 400
                 error = str(exc)
         return render('form', title='Create action from recommendation', kind='action', record=None, values=values,
                       source_ilr=review, ilr_creation_token=creation_token,

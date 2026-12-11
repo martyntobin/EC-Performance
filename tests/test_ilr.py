@@ -191,7 +191,7 @@ def test_recommendation_creates_linked_action_with_private_source_and_safe_retri
     assert post(people[1][1],path,values).status_code==303
     assert db.planning_records.count_documents({'source_ilr_id':review['_id']})==1
     html=get(creator,f"/planning/ilr/{review['_id']}").text
-    assert action['reference'] in html and 'Linked actions' in html
+    assert action['reference'] in html and 'Actions for this recommendation' in html
     assert board(creator,db,review,'recommendation',id=rec['id'],text='Revised checklist recommendation').status_code==303
     assert action['reference'] in get(creator,f"/planning/ilr/{review['_id']}").text
     assert board(creator,db,review,'remove_recommendation',id=rec['id'],confirm='yes').status_code==400
@@ -201,7 +201,37 @@ def test_recommendation_creates_linked_action_with_private_source_and_safe_retri
     assert db.ilr_mail.count_documents({})==0
 
 
-def test_recommendation_action_recovers_interrupted_creation_and_rejects_stale_form(setup,monkeypatch):
+def test_inline_recommendation_actions_are_nested_repeatable_and_validate_without_navigation(setup):
+    from html import unescape
+    from test_planning import MEMBERSHIP
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0])
+    path='/planning/ilr/'+review['_id']
+    assert 'data-ilr-create-action' not in get(creator,path).text
+    board(creator,db,review,'recommendation',text='Improve recovery communication')
+    html=get(creator,path).text
+    form=re.search(r'<form[^>]+data-ilr-create-action>.*?</form>',html,re.S)[0]
+    token=unescape(re.search(r'name="ilr_creation_token" value="([^"]+)"',form)[1])
+    endpoint=unescape(re.search(r'action="([^"]+)"',form)[1])
+    csrf=re.search(r'name="csrf_token" value="([^"]+)"',form)[1]
+    values={'ilr_creation_token':token,'csrf_token':csrf,'title':'Agree a communication lead',
+            'owner_id':str(people[0][0]['_id']),'status':'Open',**MEMBERSHIP}
+    def submit(data):
+        return creator.post(endpoint,base_url=BASE,headers={'Referer':BASE+path,'Accept':'application/json'},data=data)
+    invalid=submit(values)
+    assert invalid.status_code==400 and invalid.is_json and 'date' in invalid.json['error'].lower()
+    assert db.planning_records.count_documents({})==0
+    values['due_date']='2027-01-15'
+    first=submit(values)
+    assert first.status_code==200 and 'Actions for this recommendation' in first.json['actions_html']
+    assert first.json['creation_token']!=token
+    assert submit(values).status_code==200 and db.planning_records.count_documents({})==1
+    second=submit({**values,'ilr_creation_token':first.json['creation_token'],'title':'Publish the agreed recovery plan'})
+    assert second.status_code==200 and db.planning_records.count_documents({})==2
+    assert 'Agree a communication lead' in second.json['actions_html'] and 'Publish the agreed recovery plan' in second.json['actions_html']
+    assert 'data-ilr-create-action' in get(creator,path).text
+
+
+def test_recommendation_action_recovers_interruption_and_preserves_meeting_edits(setup,monkeypatch):
     from test_planning import MEMBERSHIP
     app,db,creator,people=setup;review,_=create(creator,db,people[0][0])
     board(creator,db,review,'recommendation',text='Improve station handover')
@@ -217,9 +247,8 @@ def test_recommendation_action_recovers_interrupted_creation_and_rejects_stale_f
         html=get(creator,path).text
         token=re.search(r'name="ilr_creation_token" value="([^"]+)"',html)[1]
         return {'ilr_creation_token':token,'title':'Improve station handover','due_date':'2027-02-01','status':'Open',**MEMBERSHIP}
-    stale=form_values();board(creator,db,review,'notes',meeting_notes='New decision')
-    assert post(creator,path,stale).status_code==409 and db.planning_records.count_documents({})==0
-    values=form_values();original=db.planning_records.update_one
+    values=form_values();board(creator,db,review,'notes',meeting_notes='New decision')
+    original=db.planning_records.update_one
     def interrupted(*args,**kwargs):
         raise RuntimeError('Simulated database interruption')
     monkeypatch.setattr(db.planning_records,'update_one',interrupted)
@@ -231,6 +260,7 @@ def test_recommendation_action_recovers_interrupted_creation_and_rejects_stale_f
     assert db.planning_records.count_documents({'source_ilr_id':review['_id']})==1
     assert post(creator,path,values).status_code==303
     assert db.planning_records.count_documents({'source_ilr_id':review['_id']})==1
+    assert db.ilr_reviews.find_one({'_id':review['_id']})['meeting_notes']=='New decision'
 
 
 def test_creator_controls_access_and_closed_expired_tampered_links_fail(setup):

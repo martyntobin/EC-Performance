@@ -2,6 +2,7 @@
 <div class="ilr-summary"><span><strong>{{ responses|length }}/{{ review.participants|length }}</strong> responses submitted</span><span><strong data-theme-count>{{ review.themes|length }}</strong> themes</span><span><strong data-rec-count>{{ review.recommendations|length }}</strong> recommendations</span><p role="status" data-board-status></p></div>
 <div class="ilr-board-toolbar"><p>Original answers → shared themes → agreed improvements</p><button type="button" class="secondary small" data-theme-filter="" aria-pressed="true" hidden>Show all themes</button><span data-filter-label></span></div>
 <div class="ilr-board" id="meeting-board" data-ilr-board>
+<datalist id="ilr-action-owners">{% for person in people %}<option value="{{ person.email }}">{{ person.name }}</option>{% endfor %}</datalist>
 <section class="ilr-column"><div class="ilr-column-heading"><h2>Responses</h2><small>Participant wording is preserved</small></div>
 <form method="get" action="{{ url_for('ilr.detail',rid=review._id) }}" class="ilr-response-filter" data-response-filter>
 <label class="field"><span>Filter by question</span><select name="question" data-question-filter aria-controls="ilr-response-list"><option value="">All questions</option>{% for question in review.questions %}<option value="{{ question.id }}" {% if selected_question and question.id==selected_question.id %}selected{% endif %}>{{ loop.index }}. {{ question.label }}</option>{% endfor %}</select></label>

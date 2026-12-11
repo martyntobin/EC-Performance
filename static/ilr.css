@@ -11,4 +11,5 @@
 @media print{.ilr-card-list,.ilr-meeting .ilr-card-list{max-height:none;overflow:visible;min-height:0}}
 
 .ilr-recommendation-actions{margin-top:.9rem}.ilr-linked-actions{display:grid;gap:.45rem;margin-top:.9rem;font-size:.8rem;overflow-wrap:anywhere}.ilr-linked-actions strong{font-size:.75rem;color:#627783}
-@media print{.ilr-recommendation-actions{display:none}}
+.ilr-recommendation-actions{padding:.85rem;border-left:3px solid #b7cfdf;border-radius:0 7px 7px 0;background:#f5f9fc}.ilr-recommendation-actions .ilr-linked-actions{margin:0}.ilr-action-empty{font-size:.78rem;color:#627783;margin:0 0 .65rem}.ilr-add-action{margin-top:.7rem}.ilr-add-action>summary{color:#285972;font-size:.82rem;font-weight:700;cursor:pointer}.ilr-add-action .stack{margin-top:.8rem;gap:.75rem}.ilr-add-action .field span{font-size:.8rem}.ilr-add-action input,.ilr-add-action textarea{min-width:0;font-size:.85rem}.ilr-add-action textarea{min-height:65px}.ilr-add-action .muted{font-size:.72rem;line-height:1.5}
+@media print{.ilr-recommendation-actions{display:block}.ilr-add-action{display:none}}
