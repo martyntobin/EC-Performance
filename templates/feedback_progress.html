@@ -3,20 +3,27 @@
 <section class="feedback-progress{% if waiting %} is-waiting{% endif %}" aria-labelledby="feedback-progress-title">
   <div class="feedback-progress-heading">
     <h2 id="feedback-progress-title">Feedback progress</h2>
-    <p>Current status: <strong>{{ case.status }}</strong></p>
+    <details class="feedback-status-picker" data-feedback-status-picker>
+      <summary>Current status: <strong>{{ case.status }}</strong></summary>
+      <div class="feedback-status-menu"><form method="post" data-feedback-stage-form>{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="stage">
+        {% for status in ['Received','Investigating','Awaiting further information','Reviewed','Closed'] %}<button name="status" value="{{ status }}" aria-pressed="{{ 'true' if status==case.status else 'false' }}">{{ status }}{% if status==case.status %}<small>Current</small>{% endif %}</button>{% endfor %}
+      </form></div>
+    </details>
   </div>
   <ol class="feedback-progress-steps">
     {% for label in ['Received','Investigating','Reviewed','Closed'] %}
-    <li class="feedback-progress-step{% if loop.index0 < stage %} is-past{% elif loop.index0 == stage %} is-current{% endif %}"{% if loop.index0 == stage %} aria-current="step"{% endif %}>
+    <li class="feedback-progress-step{% if loop.index0 < stage or (waiting and loop.index0==1) %} is-past{% elif loop.index0 == stage and not waiting %} is-current{% endif %}"{% if loop.index0 == stage and not waiting %} aria-current="step"{% endif %}>
       <form method="post" data-feedback-stage-form>{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="stage">
       <button type="submit" class="feedback-stage-button" name="status" value="{{ label }}" aria-pressed="{{ 'true' if case.status==label else 'false' }}" aria-label="{{ 'Review feedback again' if label=='Reviewed' and case.status=='Reviewed' else 'Choose '+label }}">
-      <span class="feedback-progress-marker" aria-hidden="true">{% if waiting and loop.index0 == stage %}<span class="feedback-pause-icon"></span>{% else %}{{ loop.index }}{% endif %}</span>
-      <span class="feedback-progress-label">{{ label }}{% if loop.index0 == stage %}<small>{{ 'Paused' if waiting else 'Current stage' }}</small>{% endif %}</span>
+      <span class="feedback-progress-marker" aria-hidden="true">{{ loop.index }}</span>
+      <span class="feedback-progress-label">{{ label }}{% if loop.index0 == stage and not waiting %}<small>Current stage</small>{% endif %}</span>
       </button></form>
     </li>
+    {% if waiting and loop.index0==1 %}<li class="feedback-progress-step is-current is-blocked" aria-current="step">
+      <form method="post" data-feedback-stage-form>{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="stage">
+        <button class="feedback-stage-button" name="status" value="Awaiting further information" aria-pressed="true"><span class="feedback-progress-marker" aria-hidden="true"><span class="feedback-blocker-icon"></span></span><span class="feedback-progress-label">Awaiting further information</span></button>
+      </form>
+    </li>{% endif %}
     {% endfor %}
   </ol>
-  <form method="post" class="feedback-progress-waiting" data-feedback-stage-form>{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="stage"><button class="secondary" name="status" value="Awaiting further information" aria-pressed="{{ 'true' if waiting else 'false' }}">Awaiting further information{{ ' · Current status' if waiting else '' }}</button></form>
-  <p class="feedback-progress-help">Choose a status above. Reviewed and Closed open the review questions.</p>
-  {% if waiting %}<p class="feedback-progress-note">Awaiting further information before the investigation continues.</p>{% elif case.status == 'Reviewed' %}<p class="feedback-progress-note">Review complete. Follow-up work may still be open.</p>{% endif %}
 </section>

@@ -1,4 +1,16 @@
 (() => {
+  const statusPicker = document.querySelector('[data-feedback-status-picker]');
+  if (statusPicker) {
+    statusPicker.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && statusPicker.open) {
+        event.preventDefault(); statusPicker.open = false;
+        statusPicker.querySelector('summary').focus({preventScroll:true});
+      }
+    });
+    document.addEventListener('click', event => {
+      if (!statusPicker.contains(event.target)) statusPicker.open = false;
+    });
+  }
   const composer = document.querySelector('[data-feedback-compose]');
   if (composer) {
     composer.open = composer.dataset.keepOpen === '1' || location.hash === '#feedback-reply';
@@ -26,10 +38,33 @@
     const close = conversation.querySelector('[data-close-feedback-conversation]');
     close.hidden = false;
     conversationOpener.hidden = false;
-    conversationOpener.addEventListener('click', () => {
+    const readForm = conversation.querySelector('[data-feedback-read]');
+    let reading = false, acknowledged = false;
+    if (readForm) readForm.hidden = true;
+    async function markRead() {
+      if (!readForm || reading || acknowledged) return;
+      reading = true;
+      try {
+        const response = await fetch(readForm.action, {method:'POST', body:new FormData(readForm),
+          credentials:'same-origin', headers:{Accept:'application/json'}});
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error('Read status not saved');
+        const data = await response.json();
+        acknowledged = true; readForm.hidden = true;
+        if (!data.unread) document.querySelectorAll('[data-feedback-unread]').forEach(badge => badge.remove());
+        conversation.querySelector('[data-feedback-new-arrival]').hidden = !data.unread;
+      } catch (_) {
+        readForm.hidden = false;
+        readForm.querySelector('[data-feedback-read-error]').hidden = false;
+      } finally { reading = false; }
+    }
+    readForm?.addEventListener('submit', event => {event.preventDefault(); markRead();});
+    function openConversation() {
       dialog.showModal();
       conversation.querySelector('h2').focus({preventScroll:true});
-    });
+      markRead();
+    }
+    conversationOpener.addEventListener('click', openConversation);
+    if (new URLSearchParams(location.search).get('conversation') === '1' || location.hash === '#feedback-conversation') openConversation();
     close.addEventListener('click', () => dialog.close());
     dialog.addEventListener('keydown', event => {
       if (event.key !== 'Tab') return;

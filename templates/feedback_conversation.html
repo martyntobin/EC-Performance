@@ -5,6 +5,12 @@
   </div>
   <div class="feedback-conversation-content">
     <p class="muted">Only published responses appear in the submitter’s private conversation. Internal notes stay with the management team.</p>
+    {% if unread_messages %}<form method="post" action="{{ url_for('feedback.read_conversation',fid=case._id) }}" data-feedback-read>
+      {{ csrf() }}{% for mid in unread_messages %}<input type="hidden" name="message_id" value="{{ mid }}">{% endfor %}
+      <button class="secondary small">Mark messages as read</button>
+      <p class="muted" data-feedback-read-error hidden>Could not save the read status. Try again.</p>
+    </form>{% endif %}
+    <p class="notice" data-feedback-new-arrival hidden>A newer message has arrived. <a href="{{ url_for('feedback.detail',fid=case._id,conversation='1') }}">Refresh to read it</a>.</p>
     <ol class="feedback-chat-thread" aria-label="Conversation messages">
       <li class="feedback-chat-message is-incoming">
         <span class="feedback-chat-author">{{ submitter_name(case) }} <span>· Submitted feedback</span></span>
@@ -16,7 +22,7 @@
         <span class="feedback-chat-author">{{ submitter_name(case) if m.kind=='submitter' else m.name }}{% if m.kind!='submitter' %}<span> · Performance team</span>{% endif %}</span>
         <div class="feedback-chat-bubble">{% if m.visibility=='draft' %}<strong class="feedback-chat-draft">Draft — not shared</strong>{% endif %}<p class="prose">{{ m.body }}</p>{{ attachment_list(m.get('attachments',[]),case._id) }}{% if m.kind=='reply' and m.delivery=='draft' %}<a class="feedback-chat-review" href="{{ url_for('feedback.reply',fid=case._id,mid=m._id) }}">Review and send</a>{% endif %}</div>
         <small class="feedback-chat-meta">{{ m.created.strftime('%d %b %Y, %H:%M') }} UTC{% if m.visibility!='draft' and m.kind!='submitter' %} · Shared with submitter{% endif %}</small>
-        {% if m.kind=='reply' %}<small class="feedback-chat-meta">{{ {'draft':'Not sent','accepted':'Accepted by email provider; delivery not confirmed','unconfirmed':'Outcome unknown — check provider before sending another notification','sending':'Sending / outcome pending','published':'No email sent','disabled':'Email disabled'}.get(m.delivery,m.delivery) }}</small>{% endif %}
+        {% if m.kind=='reply' and m.delivery!='accepted' %}<small class="feedback-chat-meta">{{ {'draft':'Not sent','unconfirmed':'Outcome unknown — check provider before sending another notification','sending':'Sending / outcome pending','published':'No email sent','disabled':'Email disabled'}.get(m.delivery,m.delivery) }}</small>{% endif %}
       </li>
       {% endfor %}
     </ol>

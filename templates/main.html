@@ -51,8 +51,8 @@
         <title>{{ pagetitles.get(view,'Account access') }} · Performance Planning Portal</title>
         <link rel="stylesheet" href="{{ url_for('static',filename='style.css',v='20261208-plan-list1') }}">
         {% if view=='planning' or (view=='feedback' and feedback_screen=='manual') %}<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='rail_maps.css',v='20261211-filtered-map') }}"><script src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}" defer></script><script src="{{ url_for('static',filename='rail_maps.js',v='20261211-filtered-map') }}" defer></script><script src="{{ url_for('static',filename='headcodes.js',v='20261209-headcodes3') }}" defer></script>{% endif %}
-        <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261211-public-chat') }}">
-        {% if view=='feedback' %}<script src="{{ url_for('static',filename='feedback.js',v='20261211-public-chat') }}" defer></script>{% endif %}
+        <link rel="stylesheet" href="{{ url_for('static',filename='feedback.css',v='20261211-status-picker') }}">
+        {% if view=='feedback' %}<script src="{{ url_for('static',filename='feedback.js',v='20261211-status-picker') }}" defer></script>{% endif %}
         <script src="{{ url_for('static',filename='portal.js',v='20261208-progress1') }}" defer></script>
         {% if view=='planning' and screen in ['reports','report'] %}<link rel="stylesheet" href="{{ url_for('static',filename='pbr.css',v='20261211-pbr1') }}">{% if screen=='reports' %}<script src="{{ url_for('static',filename='pbr.js',v='20261211-pbr1') }}" defer></script>{% endif %}{% endif %}
         <script src="{{ url_for('static',filename='navigation.js',v='20261208-progress1') }}" defer></script>

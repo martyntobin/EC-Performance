@@ -425,7 +425,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
                 saved = service.messages.update_one({'_id': identity}, {'$setOnInsert': {
                     'feedback_id': case['_id'], 'kind': 'submitter', 'visibility': 'public',
                     'body': body, 'created': now(), 'name': case['name'], 'attachments': attachments}}, upsert=True)
-                # Status remains explicit; new details are highlighted until a manager reviews them.
+                # Status remains explicit; each manager's unread state is held on the messages.
                 if saved.upserted_id:
                     service.cases.update_one({'_id': case['_id']}, {'$set': {'new_details': True, 'updated': now()},
                         '$inc': {'revision': 1}, '$push': {'history': service.event('Further details received',
@@ -474,9 +474,29 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         except ValueError: abort(400)
         rows = list(service.cases.find(query, {'body': 0, 'history': 0, 'access_version': 0})
                     .sort('updated', -1).skip((page_number-1)*30).limit(31))
+        unread_cases = set(service.messages.distinct('feedback_id', {
+            'feedback_id': {'$in': [case['_id'] for case in rows[:30]]},
+            'kind': 'submitter', 'visibility': 'public', 'read_by': {'$ne': str(g.user['_id'])}}))
         names = {str(p['_id']): p['name'] for p in db.users.find({}, {'name': 1})}
         return staff_page('inbox', cases=rows[:30], more=len(rows)>30, page_number=page_number,
-                          counts={s: service.cases.count_documents({'status': s, 'deleted': {'$ne': True}}) for s in STATUSES}, names=names)
+                          counts={s: service.cases.count_documents({'status': s, 'deleted': {'$ne': True}}) for s in STATUSES}, names=names,
+                          unread_cases=unread_cases)
+
+    @bp.post('/planning/feedback/<fid>/conversation/read')
+    @staff
+    def read_conversation(fid):
+        service.get(fid)
+        message_ids = request.form.getlist('message_id')
+        if not message_ids or len(message_ids)>5000 or any(len(mid)>128 for mid in message_ids):
+            abort(400)
+        uid = str(g.user['_id'])
+        query = {'feedback_id': fid, 'kind': 'submitter', 'visibility': 'public'}
+        # A later arrival must stay unread: acknowledge only messages rendered in
+        # this conversation, and only for the manager who opened it.
+        service.messages.update_many({**query, '_id': {'$in': message_ids}}, {'$addToSet': {'read_by': uid}})
+        if request.accept_mimetypes.best == 'application/json':
+            return {'unread': bool(service.messages.find_one({**query, 'read_by': {'$ne': uid}}, {'_id': 1}))}
+        return redirect(url_for('feedback.detail', fid=fid)+'#feedback-conversation', 303)
 
     @bp.route('/planning/feedback/<fid>', methods=['GET', 'POST'])
     @staff
@@ -562,8 +582,11 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         audit_entries.extend({'kind':'email','at':n.get('finished_at') or n.get('attempted_at') or n['created'],
                               'notification':n} for n in notifications)
         audit_entries.sort(key=lambda entry:entry['at'].replace(tzinfo=timezone.utc) if entry['at'].tzinfo is None else entry['at'], reverse=True)
+        messages = list(service.messages.find({'feedback_id': fid}).sort('created', 1))
+        unread_messages = [m['_id'] for m in messages if m['kind']=='submitter' and m.get('visibility')=='public'
+                           and str(g.user['_id']) not in m.get('read_by', [])]
         return staff_page('detail', title=case['reference'], case=case, managers=managers,
-             messages=list(service.messages.find({'feedback_id': fid}).sort('created', 1)),
+             messages=messages, unread_messages=unread_messages,
              linked=linked, linked_kinds={r['kind'] for r in linked if not r.get('feedback_review')}, names=names,
              outstanding_actions=service.outstanding_actions(fid),
              draft_id=uuid.uuid4().hex, response_due_date=response_due(case),

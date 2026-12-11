@@ -9,7 +9,7 @@
           <div class="feedback-cell-stack">
             <span class="feedback-table-reference">{{ c.reference }}</span>
             <a class="feedback-table-subject" href="{{ url_for('feedback.detail',fid=c._id) }}">{{ c.title }}</a>
-            {% if c.new_details %}<small class="feedback-new">New details received</small>{% endif %}
+            {% if c._id in unread_cases %}<a class="feedback-new-message" href="{{ url_for('feedback.detail',fid=c._id,conversation='1') }}">New message</a>{% endif %}
           </div>
         </td>
         <td data-label="Submitted by">
