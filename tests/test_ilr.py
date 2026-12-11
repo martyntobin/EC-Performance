@@ -17,10 +17,11 @@ def setup(env, monkeypatch):
     for module in ('account_mail', 'feedback_mail', 'ilr_mail', 'assignments'):
         monkeypatch.setattr(module+'.urlopen', Mock(side_effect=AssertionError('Real email is forbidden')))
     creator = owner(app)
+    db.users.update_one({'owner': True}, {'$set': {'ilr_access': True}})
     original = db.users.find_one({'owner': True})
     people = []
     for name in ('Participant', 'Facilitator', 'Outsider'):
-        person = {**deepcopy(original), '_id': ObjectId(), 'name': name, 'email': name.lower()+'@example.com', 'role': 'member'}
+        person = {**deepcopy(original), '_id': ObjectId(), 'name': name, 'email': name.lower()+'@example.com', 'role': 'member', 'ilr_access': name=='Facilitator'}
         person.pop('owner', None)
         db.users.insert_one(person)
         client = app.test_client()
@@ -74,14 +75,43 @@ def test_creation_is_private_idempotent_and_generates_unique_links_without_email
     path='/planning/ilr/'+review['_id']
     assert get(creator,path).status_code==200
     assert get(people[1][1],path).status_code==200
-    assert get(people[0][1],path).status_code==404
-    assert get(people[2][1],path).status_code==404
+    assert get(people[0][1],path).status_code==403
+    assert get(people[2][1],path).status_code==403
     assert review['title'] not in get(people[2][1],'/planning/ilr').text
     assert board(creator,db,review,'participants',participants=str(outsider['_id'])).status_code==303
     current=db.ilr_reviews.find_one({'_id':review['_id']})
     links=[app.extensions['ilr'].link(current,p) for p in current['participants']]
     assert len(set(links))==2 and all('/ilr/respond#' in link for link in links)
     assert db.ilr_mail.count_documents({})==0
+
+
+def test_ilr_feature_access_is_explicit_and_cannot_be_bypassed_by_admin_or_facilitator_selection(setup):
+    from test_planning import MEMBERSHIP
+    app,db,creator,people=setup
+    participant,facilitator,outsider=[p for p,_ in people]
+    review,_=create(creator,db,participant,facilitator);path='/planning/ilr/'+review['_id']
+    board(creator,db,review,'recommendation',text='Agree an improved response plan')
+    rec=db.ilr_reviews.find_one({'_id':review['_id']})['recommendations'][0]
+    # Names and administrator role do not grant access, even with a legacy facilitator entry.
+    db.users.update_one({'_id':outsider['_id']},{'$set':{'role':'admin','name':'Elaine McPhee',**MEMBERSHIP}})
+    db.ilr_reviews.update_one({'_id':review['_id']},{'$addToSet':{'facilitator_ids':str(outsider['_id'])}})
+    denied=people[2][1]
+    assert 'href="/planning/ilr"' not in get(denied,'/account').text
+    assert 'href="/planning/ilr"' in get(creator,'/account').text
+    for endpoint in ('/planning/ilr','/planning/ilr/new',path,path+'/invitations',
+                     path+'/responses/'+review['participants'][0]['id'],
+                     path+'/recommendations/'+rec['id']+'/create-action'):
+        assert get(denied,endpoint).status_code==403
+    assert post(denied,path+'/board',{'revision':2,'action':'notes','meeting_notes':'forged'},form='/account').status_code==403
+    assert board(creator,db,review,'access',facilitators=[str(outsider['_id'])]).status_code==400
+    html=get(creator,'/planning/ilr/new').text
+    choices=re.search(r'<legend>Additional facilitators.*?</fieldset>',html,re.S)[0]
+    assert facilitator['email'] in choices and outsider['email'] not in choices and participant['email'] not in choices
+    # Revocation applies to an existing session, without changing the questionnaire capability.
+    db.users.update_one({'_id':facilitator['_id']},{'$set':{'ilr_access':False}})
+    assert get(people[1][1],path).status_code==403
+    public=unlock(app,review,review['participants'][0])
+    assert answer(public,review,db,body='Participant can still respond').status_code==303
 
 
 def test_questionnaire_drafts_are_private_and_published_answers_keep_versions(setup):
@@ -143,7 +173,7 @@ def test_recommendation_creates_linked_action_with_private_source_and_safe_retri
     path=f"/planning/ilr/{review['_id']}/recommendations/{rec['id']}/create-action"
     destination=f"/planning/ilr/{review['_id']}#recommendation-{rec['id']}"
     for client in (people[0][1],people[2][1]):
-        assert get(client,path).status_code==404
+        assert get(client,path).status_code==403
     page=get(people[1][1],path)
     assert page.status_code==200 and rec['text'] in page.text
     assert 'Private participant evidence' not in page.text and 'Private incident title' not in page.text
@@ -167,7 +197,7 @@ def test_recommendation_creates_linked_action_with_private_source_and_safe_retri
     assert board(creator,db,review,'remove_recommendation',id=rec['id'],confirm='yes').status_code==400
     assert 'Source recommendation:' in get(creator,'/planning/record/'+action['_id']).text
     assert 'Source recommendation:' not in get(people[2][1],'/planning/record/'+action['_id']).text
-    assert get(people[2][1],f"/planning/ilr/{review['_id']}").status_code==404
+    assert get(people[2][1],f"/planning/ilr/{review['_id']}").status_code==403
     assert db.ilr_mail.count_documents({})==0
 
 
@@ -236,7 +266,7 @@ def test_invitations_require_preview_confirmation_and_do_not_repeat(setup,monkey
     current=db.ilr_reviews.find_one({'_id':review['_id']})
     assert post(creator,path,{**values,'revision':current['revision'],'confirm':'yes'}).status_code==303
     assert send.call_count==1
-    assert get(people[2][1],path).status_code==404
+    assert get(people[2][1],path).status_code==403
 
 
 def test_csrf_invalid_people_question_limits_and_ajax_conflict(setup):
@@ -288,7 +318,7 @@ def test_response_history_is_scoped_and_excludes_unsubmitted_drafts(setup):
     result=get(people[1][1],path)
     assert result.status_code==200 and 'First published account' in result.text and 'Second published account' in result.text
     assert 'PRIVATE UNPUBLISHED CHANGES' not in result.text
-    assert get(people[2][1],path).status_code==404
+    assert get(people[2][1],path).status_code==403
     assert get(client,path).status_code==302
 
 

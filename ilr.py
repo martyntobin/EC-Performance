@@ -37,8 +37,9 @@ def text(form, key, label, limit=2000, required=True):
     return value
 
 
-def member(user):
-    return bool(user and user.get('status')=='active' and user.get('role') in ('member', 'admin'))
+def can_manage(user):
+    return bool(user and user.get('status')=='active' and user.get('role') in ('member', 'admin')
+                and user.get('ilr_access') is True)
 
 
 class ILR:
@@ -52,10 +53,12 @@ class ILR:
         self.mail.create_index('review_id')
 
     def scope(self):
+        if not can_manage(g.user): return {'_id': {'$in': []}}
         uid = str(g.user['_id'])
         return {'$or': [{'created_by': uid}, {'facilitator_ids': uid}]}
 
     def get(self, rid):
+        if not can_manage(g.user): abort(403)
         review = self.reviews.find_one({'_id': rid, **self.scope()})
         if not review: abort(404)
         if review.get('pending_actions'):
@@ -71,16 +74,19 @@ class ILR:
             grouped.setdefault(action['source_ilr_recommendation_id'], []).append(action)
         return grouped
 
-    def people(self):
-        return list(self.db.users.find({'status': 'active', 'role': {'$in': ['member', 'admin']}},
+    def people(self, managers_only=False):
+        criteria = {'status': 'active', 'role': {'$in': ['member', 'admin']}}
+        if managers_only: criteria['ilr_access'] = True
+        return list(self.db.users.find(criteria,
                                       {'name': 1, 'email': 1}).sort('name', 1))
 
-    def selected_people(self, values, maximum=50):
+    def selected_people(self, values, maximum=50, managers_only=False):
         ids = list(dict.fromkeys(values))
         if len(ids)>maximum or any(not ObjectId.is_valid(uid) for uid in ids):
             raise ValueError(f'Choose no more than {maximum} people from the list.')
-        people = {str(p['_id']): p for p in self.people()}
-        if any(uid not in people for uid in ids): raise ValueError('Choose active people from the list.')
+        people = {str(p['_id']): p for p in self.people(managers_only)}
+        if any(uid not in people for uid in ids):
+            raise ValueError('Choose people with ILR access as facilitators.' if managers_only else 'Choose active people from the list.')
         return [people[uid] for uid in ids]
 
     def participant(self, person):
@@ -153,14 +159,14 @@ def register_ilr(app, db, protected, page, visitor_limit):
     app.extensions['ilr'] = service
     asset_versions = {name: hashlib.sha256((Path(app.static_folder) / name).read_bytes()).hexdigest()[:16]
                       for name in ('ilr.js', 'ilr.css')}
-    app.context_processor(lambda: {'ilr_asset_versions': asset_versions})
+    app.context_processor(lambda: {'ilr_asset_versions': asset_versions, 'can_manage_ilr': can_manage(getattr(g, 'user', None))})
     bp = Blueprint('ilr', __name__)
 
     def staff(handler):
         @protected
         @wraps(handler)
         def checked(*args, **kwargs):
-            if not member(g.user): abort(403)
+            if not can_manage(g.user): abort(403)
             return handler(*args, **kwargs)
         return checked
 
@@ -198,7 +204,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
                 title = text(request.form, 'title', 'Title', 200)
                 involved = service.selected_people(request.form.getlist('participants'))
                 if not involved: raise ValueError('Choose at least one participant.')
-                facilitators = service.selected_people(request.form.getlist('facilitators'), 20)
+                facilitators = service.selected_people(request.form.getlist('facilitators'), 20, managers_only=True)
                 labels = request.form.getlist('question')
                 required = set(request.form.getlist('question_required'))
                 questions = [{'label': label.strip(), 'required': str(i) in required} for i, label in enumerate(labels)]
@@ -219,7 +225,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
                 flash('ILR created. Questionnaire links are ready; no invitations have been sent.')
                 return redirect(url_for('ilr.detail', rid=rid), 303)
             except ValueError as exc: error = str(exc)
-        return staff_page('create', title='Create an Incident Learning Review', people=service.people(),
+        return staff_page('create', title='Create an Incident Learning Review', people=service.people(), facilitator_people=service.people(True),
                           questions=questions, creation=session.get('ilr_creation', ''), error=error), (400 if error else 200)
 
     def board_context(review):
@@ -230,6 +236,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
         return {'review': review, 'answers': answers, 'responses': responses, 'people': people,
                 'selected_question': selected_question, 'visible_answer_count': visible_answers,
                 'recommendation_actions': service.linked_actions(review),
+                'facilitator_people': service.people(True),
                 'names': {str(p['_id']): p['name'] for p in people},
                 'mail': {m['_id']: m for m in service.mail.find({'review_id': review['_id']})},
                 'questionnaire_link': lambda p: service.link(review, p)}
@@ -309,7 +316,7 @@ def register_ilr(app, db, protected, page, visitor_limit):
                 review = service.update(review, {'meeting_notes': notes}, service.event('Meeting notes updated', notes))
             elif action=='access':
                 if review['created_by']!=str(g.user['_id']): abort(403)
-                people = service.selected_people(request.form.getlist('facilitators'), 20)
+                people = service.selected_people(request.form.getlist('facilitators'), 20, managers_only=True)
                 review = service.update(review, {'facilitator_ids': [str(p['_id']) for p in people]},
                     service.event('Facilitators updated', ', '.join(p['name'] for p in people)))
             elif action=='participants':
