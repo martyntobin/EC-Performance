@@ -66,6 +66,8 @@
   const board = document.querySelector('[data-ilr-board]');
   if (!board) return;
   const dirty = new Set();
+  const questionFilter = board.querySelector('[data-question-filter]');
+  board.querySelector('[data-response-filter]').hidden = false;
   let selectedTheme = '', busy = false;
   document.addEventListener('input', event => {
     const form = event.target.closest('form[data-ilr-save]');
@@ -78,16 +80,37 @@
   all.hidden = false;
   function filter() {
     document.querySelectorAll('[data-theme-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.themeFilter === selectedTheme)));
-    board.querySelectorAll('[data-themes]').forEach(card => {card.hidden = !!selectedTheme && !card.dataset.themes.split(' ').includes(selectedTheme);});
+    const selectedQuestion = questionFilter.value;
+    board.querySelectorAll('[data-themes]').forEach(card => {
+      const themeMismatch = !!selectedTheme && !card.dataset.themes.split(' ').includes(selectedTheme);
+      const questionMismatch = card.classList.contains('ilr-answer') && !!selectedQuestion && card.dataset.question !== selectedQuestion;
+      card.hidden = themeMismatch || questionMismatch;
+    });
+    const answers = [...board.querySelectorAll('.ilr-answer')];
+    const visible = answers.filter(card => !card.hidden).length;
+    board.querySelector('[data-response-count]').textContent = 'Showing '+visible+' of '+answers.length+' answers';
+    const questionLabel = board.querySelector('[data-selected-question]');
+    questionLabel.hidden = !selectedQuestion;
+    questionLabel.textContent = selectedQuestion ? 'Question '+questionFilter.selectedOptions[0].textContent : '';
     const active = [...board.querySelectorAll('[data-theme-filter]')].find(button => button.dataset.themeFilter === selectedTheme);
     document.querySelector('[data-filter-label]').textContent = active ? 'Showing: '+active.textContent : '';
     for (const kind of ['answer', 'recommendation']) {
       const list = board.querySelector('[data-card-list="'+kind+'"]');
       let empty = list.querySelector('[data-no-matches]');
-      if (!empty) {empty = document.createElement('p'); empty.dataset.noMatches = ''; empty.className = 'ilr-empty'; empty.textContent = 'Nothing assigned to this theme yet.'; list.append(empty);}
-      empty.hidden = !selectedTheme || !![...list.querySelectorAll('[data-card]')].find(card => !card.hidden);
+      if (!empty) {empty = document.createElement('p'); empty.dataset.noMatches = ''; empty.className = 'ilr-empty'; list.append(empty);}
+      const filtered = !!selectedTheme || (kind === 'answer' && !!selectedQuestion);
+      empty.textContent = kind === 'answer' && selectedQuestion
+        ? (selectedTheme ? 'No answers to this question are assigned to the selected theme.' : 'No submitted answers to this question yet.')
+        : 'Nothing assigned to this theme yet.';
+      empty.hidden = !filtered || !![...list.querySelectorAll('[data-card]')].find(card => !card.hidden);
+      const initialEmpty = list.querySelector('[data-empty]');
+      if (initialEmpty) initialEmpty.hidden = filtered;
     }
   }
+  questionFilter.addEventListener('change', () => {
+    filter(); board.querySelector('[data-card-list="answer"]').scrollTop = 0;
+  });
+  filter();
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-theme-filter]');
     if (button) {selectedTheme = button.dataset.themeFilter; filter();}

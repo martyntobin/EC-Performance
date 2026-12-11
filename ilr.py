@@ -125,7 +125,7 @@ class ILR:
                 if body:
                     identity = p['id']+'-'+question['id']
                     answers.append({'id': identity, 'participant_id': p['id'], 'name': p['name'],
-                        'question': question['label'], 'body': body, 'at': response['submitted_at'],
+                        'question_id': question['id'], 'question': question['label'], 'body': body, 'at': response['submitted_at'],
                         'theme_ids': review.get('response_themes', {}).get(identity, [])})
         return answers, responses
 
