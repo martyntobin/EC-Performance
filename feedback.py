@@ -463,8 +463,10 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
     @staff
     def inbox():
         query = {'deleted': {'$ne': True}}
-        status = request.args.get('status', '')
-        if status in STATUSES: query['status'] = status
+        status = request.args.get('status', 'open')
+        if status not in ('open', '', *STATUSES): status = 'open'
+        if status == 'open': query['status'] = {'$ne': 'Closed'}
+        elif status in STATUSES: query['status'] = status
         if request.args.get('mine') == '1': query['assigned_to'] = str(g.user['_id'])
         search = request.args.get('q', '').strip()[:150]
         if search:
@@ -480,7 +482,7 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
         names = {str(p['_id']): p['name'] for p in db.users.find({}, {'name': 1})}
         return staff_page('inbox', cases=rows[:30], more=len(rows)>30, page_number=page_number,
                           counts={s: service.cases.count_documents({'status': s, 'deleted': {'$ne': True}}) for s in STATUSES}, names=names,
-                          unread_cases=unread_cases)
+                          unread_cases=unread_cases, status_filter=status)
 
     @bp.post('/planning/feedback/<fid>/conversation/read')
     @staff

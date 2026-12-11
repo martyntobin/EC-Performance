@@ -133,14 +133,14 @@ def test_concurrent_linked_action_reopens_closed_feedback_without_email(env):
     assert db.feedback_mail.count_documents({'kind':'allocation'})==0
 
 
-def test_public_followup_is_collapsed_and_opens_on_validation_error(env):
+def test_public_followup_supports_no_js_and_keeps_validation_errors_open(env):
     app,db=env;owner(app)
     client,case=submit(app,db)
     page=public_get(client,'/feedback/track?received=1')
     assert '<h1>Feedback received</h1>' in page.text
-    assert re.search(r'<details class="feedback-add-details"\s*>',page.text)
+    assert re.search(r'<details class="feedback-add-details"[^>]*data-keep-open="0"[^>]* open>',page.text)
     message_id=re.search(r'name="message_id" value="([^"]+)"',page.text)[1]
     result=public_post(client,'/feedback/track',{'body':'','message_id':message_id},form='/feedback/track')
     assert result.status_code==400
-    assert '<details class="feedback-add-details" open>' in result.text
+    assert re.search(r'<details class="feedback-add-details"[^>]*data-keep-open="1"[^>]* open>',result.text)
     assert case['body'] in result.text
