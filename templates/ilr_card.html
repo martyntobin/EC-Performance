@@ -1,6 +1,6 @@
 {% from 'ilr_macros.html' import board_fields, theme_options, recommendation_fields %}
 {% if card_kind=='answer' %}
-<article class="ilr-card ilr-answer" data-card="answer-{{ card.id }}" data-question="{{ card.question_id }}" data-themes="{{ card.theme_ids|join(' ') }}">
+<article class="ilr-card ilr-answer" data-card="answer-{{ card.id }}" data-question="{{ card.question_id }}" data-themes="{{ card.theme_ids|join(' ') }}" {% if selected_question and card.question_id!=selected_question.id %}hidden{% endif %}>
 <div class="ilr-card-meta"><strong>{{ card.name }}</strong><time>{{ card.at.strftime('%d %b %Y, %H:%M') }}</time></div>
 <a class="ilr-history-link" href="{{ url_for('ilr.response_history',rid=review._id,pid=card.participant_id) }}">Response history</a><h3>{{ card.question }}</h3><p class="prose">{{ card.body }}</p>
 <div class="ilr-tags" data-theme-tags>{% for t in review.themes if t.id in card.theme_ids %}<span>{{ t.title }}</span>{% else %}<small>Unassigned</small>{% endfor %}</div>

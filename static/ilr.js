@@ -67,7 +67,8 @@
   if (!board) return;
   const dirty = new Set();
   const questionFilter = board.querySelector('[data-question-filter]');
-  board.querySelector('[data-response-filter]').hidden = false;
+  const responseFilter = board.querySelector('[data-response-filter]');
+  responseFilter.querySelector('[data-question-apply]').hidden = true;
   let selectedTheme = '', busy = false;
   document.addEventListener('input', event => {
     const form = event.target.closest('form[data-ilr-save]');
@@ -110,6 +111,7 @@
   questionFilter.addEventListener('change', () => {
     filter(); board.querySelector('[data-card-list="answer"]').scrollTop = 0;
   });
+  responseFilter.addEventListener('submit', event => {event.preventDefault(); filter();});
   filter();
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-theme-filter]');

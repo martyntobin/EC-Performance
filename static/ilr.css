@@ -6,6 +6,6 @@
 @media print{.ilr-history-link{display:none}}
 .ilr-summary strong{margin-right:.2em}
 .ilr-response-filter{margin-bottom:14px;min-width:0}.ilr-response-filter .field{min-width:0}.ilr-response-filter select{width:100%;min-width:0;max-width:100%;font-size:.85rem;text-overflow:ellipsis}.ilr-response-filter p{font-size:.75rem;line-height:1.5;color:#627783;margin:.5rem 0 0}.ilr-response-filter .ilr-selected-question{color:#284c60;font-weight:600;overflow-wrap:anywhere}
-@media print{.ilr-response-filter label{display:none}}
+@media print{.ilr-response-filter label,.ilr-response-filter button{display:none}}
 @media(min-width:801px){.ilr-card-list{max-height:min(70vh,760px);overflow:auto;overscroll-behavior:contain;padding-right:3px}.ilr-meeting .ilr-card-list{max-height:calc(100dvh - 330px);min-height:200px}}
 @media print{.ilr-card-list,.ilr-meeting .ilr-card-list{max-height:none;overflow:visible;min-height:0}}

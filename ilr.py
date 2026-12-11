@@ -7,6 +7,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
+from pathlib import Path
 
 from bson import ObjectId
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
@@ -140,6 +141,9 @@ class ILR:
 def register_ilr(app, db, protected, page, visitor_limit):
     service = ILR(app, db)
     app.extensions['ilr'] = service
+    asset_versions = {name: hashlib.sha256((Path(app.static_folder) / name).read_bytes()).hexdigest()[:16]
+                      for name in ('ilr.js', 'ilr.css')}
+    app.context_processor(lambda: {'ilr_asset_versions': asset_versions})
     bp = Blueprint('ilr', __name__)
 
     def staff(handler):
@@ -211,8 +215,11 @@ def register_ilr(app, db, protected, page, visitor_limit):
 
     def board_context(review):
         answers, responses = service.answers(review)
+        selected_question = next((q for q in review['questions'] if q['id']==request.args.get('question')), None)
+        visible_answers = sum(not selected_question or a['question_id']==selected_question['id'] for a in answers)
         people = service.people()
         return {'review': review, 'answers': answers, 'responses': responses, 'people': people,
+                'selected_question': selected_question, 'visible_answer_count': visible_answers,
                 'names': {str(p['_id']): p['name'] for p in people},
                 'mail': {m['_id']: m for m in service.mail.find({'review_id': review['_id']})},
                 'questionnaire_link': lambda p: service.link(review, p)}
