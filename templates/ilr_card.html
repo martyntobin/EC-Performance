@@ -1,0 +1,23 @@
+{% from 'ilr_macros.html' import board_fields, theme_options, recommendation_fields %}
+{% if card_kind=='answer' %}
+<article class="ilr-card ilr-answer" data-card="answer-{{ card.id }}" data-themes="{{ card.theme_ids|join(' ') }}">
+<div class="ilr-card-meta"><strong>{{ card.name }}</strong><time>{{ card.at.strftime('%d %b %Y, %H:%M') }}</time></div>
+<a class="ilr-history-link" href="{{ url_for('ilr.response_history',rid=review._id,pid=card.participant_id) }}">Response history</a><h3>{{ card.question }}</h3><p class="prose">{{ card.body }}</p>
+<div class="ilr-tags" data-theme-tags>{% for t in review.themes if t.id in card.theme_ids %}<span>{{ t.title }}</span>{% else %}<small>Unassigned</small>{% endfor %}</div>
+<details class="ilr-edit"><summary>Assign themes</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" data-ilr-save class="stack">{{ board_fields(review,'assign',card.id) }}{{ theme_options(review,card.theme_ids) }}<button class="secondary small">Save themes</button><p role="status" data-save-status></p></form></details>
+</article>
+{% elif card_kind=='theme' %}
+<article class="ilr-card ilr-theme" data-card="theme-{{ card.id }}">
+<h3><button type="button" class="ilr-theme-filter" data-theme-filter="{{ card.id }}" aria-pressed="false">{{ card.title }}</button></h3>{% if card.notes %}<p class="prose">{{ card.notes }}</p>{% endif %}
+<details class="ilr-edit"><summary>Edit theme</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" class="stack" data-ilr-save>{{ board_fields(review,'theme',card.id) }}<label class="field"><span>Theme</span><input name="title" required maxlength="120" value="{{ card.title }}"></label><label class="field"><span>Discussion / interpretation</span><textarea name="notes" rows="3" maxlength="3000">{{ card.notes }}</textarea></label><button class="secondary small">Save theme</button><p role="status" data-save-status></p></form></details>
+<details class="ilr-edit ilr-remove"><summary>Remove</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" data-ilr-save>{{ board_fields(review,'remove_theme',card.id) }}<label class="check"><input name="confirm" value="yes" type="checkbox" required> Remove this theme</label><button class="secondary small">Remove theme</button><p role="status" data-save-status></p></form></details>
+</article>
+{% elif card_kind=='recommendation' %}
+<article class="ilr-card ilr-recommendation" data-card="recommendation-{{ card.id }}" data-themes="{{ card.theme_ids|join(' ') }}">
+<span class="ilr-status">{{ card.status }}</span><p class="prose ilr-recommendation-text">{{ card.text }}</p>
+<div class="ilr-card-meta"><span>{% for p in people if p._id|string==card.owner_id %}{{ p.name }}{% else %}Unassigned owner{% endfor %}</span><span>{{ card.due_date or 'No target date' }}</span></div>
+<div class="ilr-tags" data-theme-tags>{% for t in review.themes if t.id in card.theme_ids %}<span>{{ t.title }}</span>{% endfor %}</div>
+<details class="ilr-edit"><summary>Edit recommendation</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" class="stack" data-ilr-save>{{ board_fields(review,'recommendation',card.id) }}{{ recommendation_fields(review,people,rec_statuses,card) }}<button class="secondary small">Save recommendation</button><p role="status" data-save-status></p></form></details>
+<details class="ilr-edit ilr-remove"><summary>Remove</summary><form method="post" action="{{ url_for('ilr.board',rid=review._id) }}" data-ilr-save>{{ board_fields(review,'remove_recommendation',card.id) }}<label class="check"><input name="confirm" value="yes" type="checkbox" required> Remove this recommendation</label><button class="secondary small">Remove recommendation</button><p role="status" data-save-status></p></form></details>
+</article>
+{% endif %}

@@ -1,0 +1,9 @@
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro board_fields(review,action,id='') %}{{ csrf() }}<input type="hidden" name="revision" value="{{ review.revision }}"><input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="id" value="{{ id }}">{% endmacro %}
+{% macro theme_options(review, selected=[]) %}<fieldset class="ilr-theme-options"><legend>Themes</legend><div class="ilr-theme-choices" data-ilr-themes>{% for t in review.themes %}<label class="check"><input type="checkbox" name="theme_ids" value="{{ t.id }}" {% if t.id in selected %}checked{% endif %}>{{ t.title }}</label>{% else %}<small>Add a theme first.</small>{% endfor %}</div><small>Select any that apply, or leave unassigned.</small></fieldset>{% endmacro %}
+{% macro recommendation_fields(review, people, statuses, rec={}) %}
+<label class="field"><span>Recommendation</span><textarea name="text" required maxlength="3000" rows="3">{{ rec.get('text','') }}</textarea></label>
+{{ theme_options(review,rec.get('theme_ids',[])) }}
+<label class="field"><span>Owner (optional)</span><select name="owner_id"><option value="">Unassigned</option>{% for p in people %}<option value="{{ p._id }}" {% if p._id|string==rec.get('owner_id','') %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+<div class="ilr-pair"><label class="field"><span>Target date</span><input name="due_date" type="date" value="{{ rec.get('due_date','') }}"></label><label class="field"><span>Status</span><select name="status">{% for s in statuses %}<option {% if s==rec.get('status','Proposed') %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label></div>
+{% endmacro %}

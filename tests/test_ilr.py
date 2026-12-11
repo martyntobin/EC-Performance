@@ -1,0 +1,229 @@
+import re
+from copy import deepcopy
+from datetime import timedelta
+from unittest.mock import Mock
+
+import pytest
+from bson import ObjectId
+
+from test_accounts import env, owner, get, post, BASE, PW
+from ilr import DEFAULT_QUESTIONS, now
+
+
+@pytest.fixture
+def setup(env, monkeypatch):
+    app, db = env
+    app.config.update(MAIL_ACCOUNTS_ENABLED=False, MAIL_ASSIGNMENTS_ENABLED=False, MAIL_FEEDBACK_ENABLED=False, MAIL_ILR_ENABLED=False)
+    for module in ('account_mail', 'feedback_mail', 'ilr_mail', 'assignments'):
+        monkeypatch.setattr(module+'.urlopen', Mock(side_effect=AssertionError('Real email is forbidden')))
+    creator = owner(app)
+    original = db.users.find_one({'owner': True})
+    people = []
+    for name in ('Participant', 'Facilitator', 'Outsider'):
+        person = {**deepcopy(original), '_id': ObjectId(), 'name': name, 'email': name.lower()+'@example.com', 'role': 'member'}
+        person.pop('owner', None)
+        db.users.insert_one(person)
+        client = app.test_client()
+        assert post(client, '/login', {'email': person['email'], 'password': PW}).status_code==303
+        people.append((person, client))
+    return app, db, creator, people
+
+
+def create(client, db, participant, facilitator=None, title='York incident learning'):
+    page = get(client, '/planning/ilr/new')
+    creation = re.search(r'name="creation" value="([^"]+)"', page.text)[1]
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page.text)[1]
+    data = {'creation': creation, 'csrf_token': token, 'title': title, 'participants': [str(participant['_id'])],
+            'question': [q for q,_ in DEFAULT_QUESTIONS],
+            'question_required': [str(i) for i,(_,required) in enumerate(DEFAULT_QUESTIONS) if required]}
+    if facilitator: data['facilitators'] = [str(facilitator['_id'])]
+    result = client.post('/planning/ilr/new', base_url=BASE, headers={'Referer': BASE+'/planning/ilr/new'}, data=data)
+    assert result.status_code==303, result.text
+    return db.ilr_reviews.find_one({'_id': creation}), data
+
+
+def unlock(app, review, participant):
+    client = app.test_client()
+    token = app.extensions['ilr'].token(review, participant)
+    result = post(client, '/ilr/unlock', {'token': token}, form='/ilr/respond')
+    assert result.status_code==303, result.text
+    return client
+
+
+def answer(client, review, db, action='submit', body='Participant evidence', revision=None):
+    response = db.ilr_responses.find_one({'review_id':review['_id']})
+    values = {'revision': revision if revision is not None else (response or {}).get('revision',0), 'action': action}
+    values.update({'answer_'+q['id']: body for q in review['questions']})
+    return post(client, '/ilr/respond', values)
+
+
+def board(client, db, review, action, **values):
+    path = '/planning/ilr/'+review['_id']
+    current = db.ilr_reviews.find_one({'_id':review['_id']})
+    return post(client, path+'/board', {'revision':current['revision'], 'action':action, **values}, form=path)
+
+
+def test_creation_is_private_idempotent_and_generates_unique_links_without_email(setup):
+    app,db,creator,people=setup
+    participant,facilitator,outsider=[p for p,_ in people]
+    review,data=create(creator,db,participant,facilitator)
+    assert review['reference']=='ILR0001' and len(review['questions'])==5
+    assert db.ilr_mail.count_documents({})==0
+    assert creator.post('/planning/ilr/new',base_url=BASE,headers={'Referer':BASE+'/planning/ilr/new'},data=data).status_code==303
+    assert db.ilr_reviews.count_documents({})==1
+    path='/planning/ilr/'+review['_id']
+    assert get(creator,path).status_code==200
+    assert get(people[1][1],path).status_code==200
+    assert get(people[0][1],path).status_code==404
+    assert get(people[2][1],path).status_code==404
+    assert review['title'] not in get(people[2][1],'/planning/ilr').text
+    assert board(creator,db,review,'participants',participants=str(outsider['_id'])).status_code==303
+    current=db.ilr_reviews.find_one({'_id':review['_id']})
+    links=[app.extensions['ilr'].link(current,p) for p in current['participants']]
+    assert len(set(links))==2 and all('/ilr/respond#' in link for link in links)
+    assert db.ilr_mail.count_documents({})==0
+
+
+def test_questionnaire_drafts_are_private_and_published_answers_keep_versions(setup):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0],people[1][0])
+    client=unlock(app,review,review['participants'][0]);path='/planning/ilr/'+review['_id']
+    assert get(client,path).status_code==302
+    assert answer(client,review,db,action='draft',body='Draft private content').status_code==303
+    assert 'Draft private content' not in get(creator,path).text
+    assert 'Draft private content' not in get(people[1][1],path).text
+    assert answer(client,review,db,body='').status_code==400
+    assert answer(client,review,db,body='Original submitted content').status_code==303
+    assert 'Original submitted content' in get(creator,path).text
+    assert answer(client,review,db,action='draft',body='Unsubmitted revision').status_code==303
+    page=get(creator,path).text
+    assert 'Original submitted content' in page and 'Unsubmitted revision' not in page
+    assert answer(client,review,db,body='Updated submitted content').status_code==303
+    saved=db.ilr_responses.find_one({'review_id':review['_id']})
+    assert len(saved['submissions'])==2
+    assert 'Original submitted content' in saved['submissions'][0]['answers'].values()
+    assert 'Updated submitted content' in get(creator,path).text
+    assert answer(client,review,db,body='Stale overwrite',revision=0).status_code==409
+    assert 'Stale overwrite' not in str(db.ilr_responses.find_one({'_id':saved['_id']}))
+
+
+def test_themes_recommendations_assignment_and_stale_edits(setup):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0],people[1][0])
+    client=unlock(app,review,review['participants'][0]);answer(client,review,db)
+    assert board(people[1][1],db,review,'theme',title='Communication',notes='Agree a clear handover').status_code==303
+    current=db.ilr_reviews.find_one({'_id':review['_id']});theme=current['themes'][0]
+    aid=current['participants'][0]['id']+'-'+current['questions'][0]['id']
+    assert board(creator,db,review,'assign',id=aid,theme_ids=[theme['id']]).status_code==303
+    assert board(creator,db,review,'assign',id=aid,theme_ids=['forged']).status_code==400
+    assert board(creator,db,review,'recommendation',text='Standardise the handover',theme_ids=[theme['id']],
+                 owner_id=str(people[1][0]['_id']),due_date='2027-01-15',status='Agreed').status_code==303
+    assert board(creator,db,review,'remove_theme',id=theme['id'],confirm='yes').status_code==400
+    assert board(creator,db,review,'recommendation',text='Invalid date',due_date='not-a-date').status_code==400
+    assert board(creator,db,review,'notes',meeting_notes='Meeting decision: adopt the revised handover.').status_code==303
+    assert db.planning_records.count_documents({})==0 and db.ilr_mail.count_documents({})==0
+    current=db.ilr_reviews.find_one({'_id':review['_id']});assert current['response_themes'][aid]==[theme['id']]
+    path='/planning/ilr/'+review['_id']
+    assert post(creator,path+'/board',{'revision':1,'action':'theme','title':'stale'},form=path).status_code==409
+    assert board(creator,db,review,'assign',id=aid,theme_ids=[]).status_code==303
+    rec=current['recommendations'][0]
+    assert board(creator,db,review,'remove_recommendation',id=rec['id'],confirm='yes').status_code==303
+    assert board(creator,db,review,'remove_theme',id=theme['id'],confirm='yes').status_code==303
+
+
+def test_creator_controls_access_and_closed_expired_tampered_links_fail(setup):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0],people[1][0]);path='/planning/ilr/'+review['_id']
+    assert board(people[1][1],db,review,'access',facilitators=[]).status_code==403
+    assert board(creator,db,review,'access',facilitators=[]).status_code==303
+    assert get(people[1][1],path).status_code==404
+    assert post(people[1][1],path+'/board',{'action':'notes','revision':1,'meeting_notes':'forged'},form='/planning/ilr').status_code==404
+    client=unlock(app,review,review['participants'][0])
+    assert board(creator,db,review,'status',status='Closed').status_code==303
+    assert answer(client,review,db).status_code==400
+    assert db.ilr_responses.count_documents({})==0
+    token=app.extensions['ilr'].token(review,review['participants'][0]);stranger=app.test_client()
+    assert post(stranger,'/ilr/unlock',{'token':token[:-1]+('0' if token[-1]!='0' else '1')},form='/ilr/respond').status_code==400
+    db.ilr_reviews.update_one({'_id':review['_id']},{'$set':{'access_expires':now()-timedelta(seconds=1)}})
+    assert post(stranger,'/ilr/unlock',{'token':token},form='/ilr/respond').status_code==400
+    assert review['title'] not in get(client,'/ilr/respond').text
+    assert get(creator,'/planning/ilr/'+review['_id']).status_code==200
+
+
+def test_invitations_require_preview_confirmation_and_do_not_repeat(setup,monkeypatch):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0],people[1][0]);path='/planning/ilr/'+review['_id']+'/invitations'
+    send=Mock(return_value={'status':'accepted','provider_id':'fixture-mail'});monkeypatch.setattr('ilr_mail.send',send)
+    app.config.update(MAIL_ILR_ENABLED=True,RESEND_API_KEY='fixture-only',MAIL_FROM='fixture@example.com')
+    assert get(creator,path).status_code==200;send.assert_not_called()
+    values={'revision':review['revision'],'participants':[review['participants'][0]['id']]}
+    assert post(creator,path,values).status_code==400;send.assert_not_called()
+    assert post(creator,path,{**values,'confirm':'yes','participants':['forged']}).status_code==400;send.assert_not_called()
+    assert post(creator,path,{**values,'confirm':'yes'}).status_code==303
+    assert send.call_count==1
+    assert send.call_args.args[2]['email']==people[0][0]['email']
+    assert '/ilr/respond#' in send.call_args.args[3]
+    current=db.ilr_reviews.find_one({'_id':review['_id']})
+    assert post(creator,path,{**values,'revision':current['revision'],'confirm':'yes'}).status_code==303
+    assert send.call_count==1
+    assert get(people[2][1],path).status_code==404
+
+
+def test_csrf_invalid_people_question_limits_and_ajax_conflict(setup):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0]);path='/planning/ilr/'+review['_id']
+    assert creator.post(path+'/board',base_url=BASE,data={'action':'theme','title':'forged','revision':1}).status_code==400
+    csrf=re.search(r'name="csrf_token" value="([^"]+)"',get(creator,path).text)[1]
+    response=creator.post(path+'/board',base_url=BASE,headers={'Referer':BASE+path,'Accept':'application/json'},
+        data={'csrf_token':csrf,'action':'theme','title':'First theme','revision':review['revision']})
+    assert response.status_code==200 and response.json['kind']=='theme' and 'First theme' in response.json['html']
+    stale=creator.post(path+'/board',base_url=BASE,headers={'Referer':BASE+path,'Accept':'application/json'},
+        data={'csrf_token':csrf,'action':'notes','meeting_notes':'stale','revision':review['revision']})
+    assert stale.status_code==409 and 'unsaved' in stale.json['error']
+    assert board(creator,db,review,'participants',participants='bad-user').status_code==400
+    response_client=unlock(app,review,review['participants'][0])
+    assert response_client.post('/ilr/respond',base_url=BASE,data={'revision':0,'action':'submit'}).status_code==400
+
+
+def test_invitation_payload_is_personal_and_uncertain_delivery_is_not_retried(setup, monkeypatch):
+    import json
+    import ilr_mail
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0]);p=review['participants'][0]
+    app.config.update(MAIL_ILR_ENABLED=True,RESEND_API_KEY='fixture-key',MAIL_FROM='fixture@example.com')
+    response=Mock();response.read.return_value=b'{"id":"fixture-id"}'
+    context=Mock();context.__enter__=Mock(return_value=response);context.__exit__=Mock(return_value=False)
+    transport=Mock(return_value=context);monkeypatch.setattr(ilr_mail,'urlopen',transport)
+    link=app.extensions['ilr'].link(review,p)
+    assert ilr_mail.send(app.config,review,p,link)['status']=='accepted'
+    payload=json.loads(transport.call_args.args[0].data)
+    assert payload['to']==[p['email']] and link in payload['text']
+    assert people[1][0]['email'] not in str(payload)
+    transport.side_effect=TimeoutError
+    path='/planning/ilr/'+review['_id']+'/invitations'
+    values={'participants':[p['id']],'confirm':'yes','revision':review['revision']}
+    assert post(creator,path,values).status_code==303
+    assert db.ilr_mail.find_one({'_id':p['id']})['status']=='unconfirmed'
+    calls=transport.call_count
+    current=db.ilr_reviews.find_one({'_id':review['_id']})
+    assert post(creator,path,{**values,'revision':current['revision']}).status_code==303
+    assert transport.call_count==calls
+
+
+def test_response_history_is_scoped_and_excludes_unsubmitted_drafts(setup):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0],people[1][0])
+    participant=review['participants'][0];client=unlock(app,review,participant)
+    answer(client,review,db,body='First published account')
+    answer(client,review,db,body='Second published account')
+    answer(client,review,db,action='draft',body='PRIVATE UNPUBLISHED CHANGES')
+    path='/planning/ilr/'+review['_id']+'/responses/'+participant['id']
+    result=get(people[1][1],path)
+    assert result.status_code==200 and 'First published account' in result.text and 'Second published account' in result.text
+    assert 'PRIVATE UNPUBLISHED CHANGES' not in result.text
+    assert get(people[2][1],path).status_code==404
+    assert get(client,path).status_code==302
+
+
+def test_rejected_public_form_preserves_entries_but_never_saves_without_csrf(setup):
+    app,db,creator,people=setup;review,_=create(creator,db,people[0][0]);client=unlock(app,review,review['participants'][0])
+    data={'revision':0,'action':'submit',**{'answer_'+q['id']:'Keep my unsaved evidence' for q in review['questions']}}
+    result=client.post('/ilr/respond',base_url=BASE,data=data,headers={'Referer':BASE+'/ilr/respond'})
+    assert result.status_code==400 and 'form has been refreshed' in result.text
+    assert 'Keep my unsaved evidence' in result.text and db.ilr_responses.count_documents({})==0
+    csrf=re.search(r'name="csrf_token" value="([^"]+)"',result.text)[1]
+    assert client.post('/ilr/respond',base_url=BASE,data={**data,'csrf_token':csrf},headers={'Referer':BASE+'/ilr/respond'}).status_code==303
+    assert db.ilr_responses.count_documents({})==1

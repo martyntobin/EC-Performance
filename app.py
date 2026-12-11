@@ -72,6 +72,7 @@ def matches(encoded, password):
 
 def create_app(config=None, database=None):
     from feedback import register_feedback, is_public_host, PUBLIC_ENDPOINTS
+    from ilr import register_ilr, PUBLIC_ENDPOINTS as ILR_PUBLIC_ENDPOINTS
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=os.environ.get("SECRET_KEY"),
@@ -80,6 +81,7 @@ def create_app(config=None, database=None):
         MAIL_ACCOUNTS_ENABLED=os.environ.get('MAIL_ACCOUNTS_ENABLED') == 'true',
         MAIL_ASSIGNMENTS_ENABLED=os.environ.get('MAIL_ASSIGNMENTS_ENABLED') == 'true',
         MAIL_FEEDBACK_ENABLED=os.environ.get('MAIL_FEEDBACK_ENABLED') == 'true',
+        MAIL_ILR_ENABLED=os.environ.get('MAIL_ILR_ENABLED', os.environ.get('MAIL_FEEDBACK_ENABLED', 'false')) == 'true',
         FEEDBACK_BASE_URL=os.environ.get('FEEDBACK_BASE_URL', 'https://feedback.ecperformance.co.uk'),
         FEEDBACK_PUBLIC_ENABLED=os.environ.get('FEEDBACK_PUBLIC_ENABLED') == 'true',
         SETUP_KEY=os.environ.get("ADMIN_SETUP_KEY", ""),
@@ -120,6 +122,10 @@ def create_app(config=None, database=None):
             request.max_content_length = 256 * 1024
             request.max_form_memory_size = 256 * 1024
             request.max_form_parts = 50
+        if request.method == 'POST' and request.endpoint in ('ilr.create', 'ilr.board', 'ilr.respond'):
+            request.max_content_length = 768 * 1024
+            request.max_form_memory_size = 256 * 1024
+            request.max_form_parts = 200
         # Other forms retain their small limit; only feedback processes uploads.
         upload_endpoint = (request.endpoint in ('feedback.submit', 'feedback.track') and app.config.get('FEEDBACK_PUBLIC_ENABLED')) or request.endpoint in ('feedback.review', 'feedback.prepare_reply', 'feedback.manual')
         if request.method == 'POST' and upload_endpoint:
@@ -139,8 +145,8 @@ def create_app(config=None, database=None):
                 return redirect('/feedback', 302)
             if request.endpoint not in PUBLIC_ENDPOINTS | {'static', 'health'}:
                 abort(404)
-        if request.endpoint in PUBLIC_ENDPOINTS:
-            return  # Public feedback never acquires portal account privileges.
+        if request.endpoint in PUBLIC_ENDPOINTS | ILR_PUBLIC_ENDPOINTS:
+            return  # Public forms never acquire portal account privileges.
         if request.endpoint in ("static", "health"):
             return
         token = session.get("access")
@@ -662,6 +668,8 @@ def create_app(config=None, database=None):
 
     @app.errorhandler(CSRFError)
     def csrf_error(error):
+        if request.endpoint == 'ilr.respond':
+            return recover_ilr_submission()
         if request.endpoint == 'feedback.submit' and app.config.get('FEEDBACK_PUBLIC_ENABLED'):
             return recover_feedback_submission()
         return (
@@ -707,6 +715,7 @@ def create_app(config=None, database=None):
     app.extensions['user_management'] = UserManagement(database, hierarchy, page)
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
+    recover_ilr_submission = register_ilr(app, database, protected, page, visitor_limit)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     register_security_history(app, database, protected, page)

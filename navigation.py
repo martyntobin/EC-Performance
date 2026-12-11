@@ -8,6 +8,7 @@ from record_references import RecordReferences
 
 LABELS = {
     '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Users and access', '/planning/settings/people': 'Users and access', '/review': 'Users and access',
+    '/planning/ilr': 'Incident Learning Reviews',
     '/workspace': 'Overview', '/planning': 'Overview',
     '/planning/route-overview': 'Route overview', '/planning/progress-report': 'Progress report',
     '/planning/subscription-reports': 'Reports', '/planning/reports': 'PBR reports',
@@ -35,7 +36,7 @@ def local_path(value, depth=0):
         if not path.startswith('/') or path.startswith('//'):
             return None
         allowed = path in LABELS or path in ['/planning/' + kind for kind in KINDS]
-        allowed = allowed or bool(re.fullmatch(r'/planning/feedback/[a-f0-9]{32}', path))
+        allowed = allowed or bool(re.fullmatch(r'/planning/(?:feedback|ilr)/[a-f0-9]{32}', path))
         allowed = allowed or bool(re.fullmatch(r'/planning/(?:record|reports)/[A-Za-z0-9_-]{1,200}', path))
         if not allowed:
             return None
@@ -85,6 +86,10 @@ def describe(path):
     kind = parts.path.removeprefix('/planning/')
     if kind in KINDS:
         return 'My '+KINDS[kind].lower() if kind in ('plan','risk','action') and args.get('view') != 'all' else KINDS[kind]
+    if parts.path.startswith('/planning/ilr/'):
+        service = current_app.extensions['ilr']
+        review = service.reviews.find_one({'_id': parts.path.rsplit('/',1)[-1], **service.scope()}, {'reference':1})
+        return review.get('reference') if review else None
     if parts.path.startswith('/planning/feedback/'):
         case = current_app.extensions['feedback'].cases.find_one({'_id': parts.path.rsplit('/',1)[-1]}, {'reference':1})
         return case.get('reference') if case else None
@@ -112,6 +117,7 @@ def navigation_context(view, values):
         subject = values.get('milestone') or values.get('plan') or {}
         title = ('Edit milestone' if values.get('milestone') else 'Add milestone') + ' · ' + subject.get('reference', '')
     contextual = contextual or (view=='feedback' and values.get('feedback_screen')=='detail')
+    contextual = contextual or (view=='ilr' and values.get('ilr_screen')=='detail')
     source = source_path() if contextual else None
     if not source and record:
         parent = record.get('plan_id')
