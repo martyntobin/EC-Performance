@@ -8,10 +8,15 @@
   <ol class="feedback-progress-steps">
     {% for label in ['Received','Investigating','Reviewed','Closed'] %}
     <li class="feedback-progress-step{% if loop.index0 < stage %} is-past{% elif loop.index0 == stage %} is-current{% endif %}"{% if loop.index0 == stage %} aria-current="step"{% endif %}>
+      <form method="post" data-feedback-stage-form>{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="stage">
+      <button type="submit" class="feedback-stage-button" name="status" value="{{ label }}" aria-pressed="{{ 'true' if case.status==label else 'false' }}" aria-label="{{ 'Review feedback again' if label=='Reviewed' and case.status=='Reviewed' else 'Choose '+label }}">
       <span class="feedback-progress-marker" aria-hidden="true">{% if waiting and loop.index0 == stage %}<span class="feedback-pause-icon"></span>{% else %}{{ loop.index }}{% endif %}</span>
       <span class="feedback-progress-label">{{ label }}{% if loop.index0 == stage %}<small>{{ 'Paused' if waiting else 'Current stage' }}</small>{% endif %}</span>
+      </button></form>
     </li>
     {% endfor %}
   </ol>
+  <form method="post" class="feedback-progress-waiting" data-feedback-stage-form>{{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="stage"><button class="secondary" name="status" value="Awaiting further information" aria-pressed="{{ 'true' if waiting else 'false' }}">Awaiting further information{{ ' · Current status' if waiting else '' }}</button></form>
+  <p class="feedback-progress-help">Choose a status above. Reviewed and Closed open the review questions.</p>
   {% if waiting %}<p class="feedback-progress-note">Awaiting further information before the investigation continues.</p>{% elif case.status == 'Reviewed' %}<p class="feedback-progress-note">Review complete. Follow-up work may still be open.</p>{% endif %}
 </section>

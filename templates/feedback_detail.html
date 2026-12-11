@@ -31,16 +31,14 @@
     <p class="muted">Allocating an owner creates a review action due seven calendar days from receipt. Reassigning an open review transfers the same action without resetting its deadline.</p>
     {% if case.new_details %}<p class="notice">The submitter has added further details.</p>{% endif %}
     <form method="post" class="stack feedback-management-form">
-      {{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="status" data-feedback-status-form>
+      {{ csrf() }}<input type="hidden" name="revision" value="{{ case.revision }}"><input type="hidden" name="action" value="status"><input type="hidden" name="status" value="{{ case.status }}">
       <div class="feedback-management-fields">
-        <label class="field"><span>Status</span><select name="status">{% for s in statuses %}<option {% if request.form.get('status',case.status)==s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
         <label class="field"><span>Performance Region</span><select name="ldg_area"><option value="">Unassigned</option>{% for area in ldg_areas %}<option value="{{ area }}" {% if request.form.get('ldg_area',case.get('ldg_area',''))==area %}selected{% endif %}>{{ feedback_regions.get(area,area) }}</option>{% endfor %}</select></label>
         <label class="field"><span>Feedback owner</span><select name="assigned_to"><option value="">Unassigned</option>{% for p in managers %}<option value="{{ p._id }}" {% if request.form.get('assigned_to',case.assigned_to)==p._id|string %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
       </div>
       <label class="field"><span>Management note (optional)</span><textarea name="note" rows="3" maxlength="2000">{{ request.form.get('note','') }}</textarea></label>
-      <small>Investigating and Awaiting further information save directly. Choose Reviewed to record the feedback type, findings and outcome. Closing also requires these review details.</small>
       <p class="muted feedback-closure-help">{% if outstanding_actions %}{{ outstanding_actions|length }} outstanding action{{ 's' if outstanding_actions|length!=1 else '' }} must be completed before this feedback can be Closed. See Follow-up work below.{% else %}No outstanding actions. You can mark this feedback Closed when follow-up is finished.{% endif %}</p>
-      <button class="primary">Save status and owner</button>
+      <button class="primary">Save management details</button>
     </form>
   </section>
 

@@ -92,7 +92,7 @@ def register_review(bp, app, db, service, staff, page):
                 next_status, disposition = values.get('next_status'), values.get('disposition','open')
                 if category not in CATEGORIES: raise ValueError('Choose the feedback type.')
                 if outcome not in OUTCOMES: raise ValueError('Choose a review outcome.')
-                if next_status != 'Reviewed': raise ValueError('This form marks feedback Reviewed. Save Investigating or Awaiting further information from Manage feedback.')
+                if next_status != 'Reviewed': raise ValueError('This form marks feedback Reviewed. Use the progress buttons for Investigating or Awaiting further information.')
                 if disposition not in ('open','close'): raise ValueError('Choose whether to close the feedback or keep it open.')
                 note = values.get('note','').strip()
                 if not note or len(note)>5000: raise ValueError('Record review findings of up to 5,000 characters.')

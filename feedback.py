@@ -491,7 +491,19 @@ def register_feedback(app, db, protected, page, visitor_limit, throttle):
             try:
                 if request.form.get('revision') != str(case['revision']): abort(409)
                 action = request.form.get('action')
-                if action == 'status':
+                if action == 'stage':
+                    status = request.form.get('status')
+                    if status not in STATUSES: raise ValueError('Choose a feedback status.')
+                    if status in ('Reviewed','Closed') and not (status=='Closed' and case['status']=='Closed'):
+                        return redirect(url_for('feedback.review',fid=fid,
+                            disposition='close' if status=='Closed' else 'open'),303)
+                    if status != case['status']:
+                        service.update(case, {'status':status}, service.event('Status changed', f"{case['status']} → {status}"))
+                        flash('Feedback status updated.')
+                    else:
+                        flash(f"Feedback is already {status}.")
+                    return redirect(url_for('feedback.detail',fid=fid),303)
+                elif action == 'status':
                     status = request.form.get('status')
                     if status not in STATUSES: raise ValueError('Choose a feedback status.')
                     assignee = request.form.get('assigned_to', '')

@@ -1,4 +1,17 @@
 (() => {
+  const composer = document.querySelector('[data-feedback-compose]');
+  if (composer) {
+    composer.open = composer.dataset.keepOpen === '1' || location.hash === '#feedback-reply';
+    document.querySelectorAll('[data-feedback-reply]').forEach(button => {
+      button.addEventListener('click', event => {
+        event.preventDefault();
+        composer.open = true;
+        const body = composer.querySelector('textarea[name=body]');
+        body.focus({preventScroll:true});
+        body.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+      });
+    });
+  }
   const conversation = document.getElementById('feedback-conversation');
   const conversationOpener = document.querySelector('[data-open-feedback-conversation]');
   if (conversation && conversationOpener && typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function') {
@@ -55,16 +68,6 @@
     clear.addEventListener('click', () => { filesInput.value = ''; updateFiles(); });
   }
   document.querySelector('[data-feedback-back]')?.addEventListener('click', () => history.back());
-  const statusForm = document.querySelector('[data-feedback-status-form]')?.form;
-  if (statusForm) {
-    const button = statusForm.querySelector('button');
-    const currentStatus = statusForm.elements.status.value;
-    function updateStatusButton() {
-      button.textContent = statusForm.elements.status.value !== currentStatus && ['Reviewed', 'Closed'].includes(statusForm.elements.status.value)
-        ? 'Continue to review' : 'Save status and owner';
-    }
-    statusForm.elements.status.addEventListener('change', updateStatusButton);
-  }
   const investigation = document.querySelector('[data-feedback-investigation]');
   const links = document.querySelector('[data-feedback-links]');
   if (links && investigation) {
