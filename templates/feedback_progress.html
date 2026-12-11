@@ -1,0 +1,17 @@
+{% set waiting = case.status == 'Awaiting further information' %}
+{% set stage = {'Received':0, 'Investigating':1, 'Awaiting further information':1, 'Reviewed':2, 'Closed':3}.get(case.status,-1) %}
+<section class="feedback-progress{% if waiting %} is-waiting{% endif %}" aria-labelledby="feedback-progress-title">
+  <div class="feedback-progress-heading">
+    <h2 id="feedback-progress-title">Feedback progress</h2>
+    <p>Current status: <strong>{{ case.status }}</strong></p>
+  </div>
+  <ol class="feedback-progress-steps">
+    {% for label in ['Received','Investigating','Reviewed','Closed'] %}
+    <li class="feedback-progress-step{% if loop.index0 < stage %} is-past{% elif loop.index0 == stage %} is-current{% endif %}"{% if loop.index0 == stage %} aria-current="step"{% endif %}>
+      <span class="feedback-progress-marker" aria-hidden="true">{% if waiting and loop.index0 == stage %}<span class="feedback-pause-icon"></span>{% else %}{{ loop.index }}{% endif %}</span>
+      <span class="feedback-progress-label">{{ label }}{% if loop.index0 == stage %}<small>{{ 'Paused' if waiting else 'Current stage' }}</small>{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if waiting %}<p class="feedback-progress-note">Awaiting further information before the investigation continues.</p>{% elif case.status == 'Reviewed' %}<p class="feedback-progress-note">Review complete. Follow-up work may still be open.</p>{% endif %}
+</section>
