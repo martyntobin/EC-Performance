@@ -197,3 +197,28 @@ def test_weather_service_exposure_is_shared_and_validated(store):
     for invalid in (-1,101,'10',True):
         value['vis']['rules']['weather']['scotlandWeight']=invalid
         with pytest.raises(InvalidWorkspace):validate_workspace(value)
+
+
+def test_weekly_combination_rules_save_and_red_outcomes_cannot_be_overridden(store):
+    value=workspace();value['vis']['rules']['overall']={'greenWithAmber':'Green','greenWithRed':'Amber','amberWithRed':'Amber'}
+    assert save(store,value)['workspace']['vis']['rules']['overall']==value['vis']['rules']['overall']
+    value['vis']['rules']['overall']['amberWithRed']='Red'
+    assert save(store,value,1)['workspace']['vis']['rules']['overall']['amberWithRed']=='Red'
+    for bad in ({'greenWithRed':'Green'},{'redWithGreen':'Green'},{'amberWithRed':[]},[]):
+        value['vis']['rules']['overall']=bad
+        with pytest.raises(InvalidWorkspace):validate_workspace(value)
+
+
+
+def test_older_tabs_preserve_new_scoring_settings_and_retries_stay_idempotent(store):
+    value=workspace();value['vis']['rules']['weather']={'windAmber':40,'windRed':60,'scotlandWeight':20};value['vis']['rules']['overall']={'amberWithRed':'Red'}
+    save(store,value)
+    legacy=workspace();legacy['vis']['rules']['weather']={'windAmber':40,'windRed':60}
+    mutation=uuid4().hex;result=save(store,legacy,1,mutation=mutation)
+    assert result['workspace']['vis']['rules']['weather']['scotlandWeight']==20
+    assert result['workspace']['vis']['rules']['overall']['amberWithRed']=='Red'
+    newer=deepcopy(result['workspace']);newer['vis']['rules']['weather']['scotlandWeight']=30;newer['vis']['rules']['overall']['amberWithRed']='Amber'
+    save(store,newer,2)
+    assert save(store,legacy,1,mutation=mutation)['revision']==2
+    assert store.head()['revision']==3
+    assert store.state('a')['workspace']['vis']['rules']['weather']['scotlandWeight']==30

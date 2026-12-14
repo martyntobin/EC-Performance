@@ -1,4 +1,4 @@
-import {actualResultsIndex,validDate} from './extract.js?v=20261214-cloud1';
+import {actualResultsIndex,validDate} from './extract.js?v=20261214-weekly1';
 const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
 const none=/^(?:none(?: reported| to report)?|nil|n\/a|nothing(?: to report)?|no (?:(?:significant|notable|reported|major) )?(?:(?:internal|external) )?(?:incidents?|events?|issues?)(?: reported)?)[.!]?$/i;
 function excerpt(text,length){if(text.length<=length)return text;let end=text.lastIndexOf(' ',length-1);if(end<length*.65)end=length-1;return text.slice(0,end).trimEnd()+'…';}

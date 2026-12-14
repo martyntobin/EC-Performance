@@ -1,5 +1,5 @@
 import {eventsForDay} from './event-summary.js?v=20261214-events1';
-import {dayLabel,dateLabel,validDate} from './extract.js?v=20261214-cloud1';
+import {dayLabel,dateLabel,validDate} from './extract.js?v=20261214-weekly1';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function createEventHover(){
  const tip=document.createElement('aside');tip.id='day-events-tooltip';tip.className='event-tooltip';tip.setAttribute('role','tooltip');tip.hidden=true;document.body.append(tip);

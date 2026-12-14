@@ -1,5 +1,5 @@
-import {extractReport,validDate} from './extract.js?v=20261214-cloud1';
-import {COMPONENTS,RAGS,resolveRules} from './vis-model.js?v=20261214-events1';
+import {extractReport,validDate} from './extract.js?v=20261214-weekly1';
+import {COMPONENTS,RAGS,resolveRules} from './vis-model.js?v=20261214-weekly1';
 export const REPORT_KEY='golden-rules-email-comparison-v2',VIS_KEY='golden-rules-vis-v1';
 export const BACKUP_FORMAT='ec-golden-rules-workspace',MAX_BACKUP_BYTES=25*1024*1024;
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);

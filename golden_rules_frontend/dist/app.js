@@ -1,11 +1,11 @@
 import{createEventHover}from'./event-hover.js?v=20261214-events2';
-import{openSharedWorkspace}from'./cloud-store.js?v=20261214-events1';
-import{createWorkspaceTransfer}from'./workspace-transfer.js?v=20261214-events1';
+import{openSharedWorkspace}from'./cloud-store.js?v=20261214-weekly1';
+import{createWorkspaceTransfer}from'./workspace-transfer.js?v=20261214-weekly1';
 import{reviewSnapshot}from'./tsrdb-ui.js?v=20261214-cloud1';
 import{isSnapshotText,parseSnapshotTable,delimitedRows}from'./tsrdb.js?v=20261214-cloud1';
-import{createVIS}from'./vis-ui.js?v=20261214-events3';
+import{createVIS}from'./vis-ui.js?v=20261214-weekly1';
 import{restrictionChange}from'./nr-restrictions.js?v=20261214-cloud1';
-import{extractReport,splitPasted,comparisonRows,addDays,dayLabel,dateLabel,validDate,csv,iso,mergeDaySources}from'./extract.js?v=20261214-cloud1';
+import{extractReport,splitPasted,comparisonRows,addDays,dayLabel,dateLabel,validDate,csv,iso,mergeDaySources}from'./extract.js?v=20261214-weekly1';
 const $=s=>document.querySelector(s),KEY='golden-rules-email-comparison-v2';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const categories={resources:'Resources',fleet:'Fleet',infrastructure:'Infrastructure & weather',results:'Yesterday’s results',tsrdb:'ESR snapshots',all:'All sections'};

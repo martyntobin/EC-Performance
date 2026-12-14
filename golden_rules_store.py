@@ -117,6 +117,12 @@ def validate_workspace(value):
         raise InvalidWorkspace('Rules, reviews and performance must be objects.')
     clean_rules = {}
     for cid, rule in rules.items():
+        if cid == 'overall':
+            choices = {'greenWithAmber':{'Green','Amber'},'greenWithRed':{'Amber','Red'},'amberWithRed':{'Amber','Red'}}
+            if not isinstance(rule,dict) or any(key not in choices or not isinstance(val,str) or val not in choices[key] for key,val in rule.items()):
+                raise InvalidWorkspace('An overall weekly combination rule is invalid.')
+            clean_rules[cid] = rule
+            continue
         if cid not in COMPONENTS:
             continue
         if not isinstance(rule, dict):
@@ -217,6 +223,19 @@ class GoldenRulesStore:
         if not isinstance(base_revision,int) or isinstance(base_revision,bool) or base_revision<0 or not isinstance(mutation_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{16,100}',mutation_id):
             raise InvalidWorkspace('The save revision or request identifier is invalid.')
         rows, metadata, prefs = validate_workspace(value)
+        head = self.head()
+        existing = self.versions.find_one({'_id':mutation_id})
+        # Older open browser tabs do not know the newer scoring fields. Keep
+        # those saved choices when omitted; current clients send them explicitly.
+        incoming_rules = metadata['rules']
+        weather = incoming_rules.get('weather')
+        if 'overall' not in incoming_rules or isinstance(weather,dict) and 'scotlandWeight' not in weather:
+            previous = existing or (self.versions.find_one({'_id':head['version_id']}) if head.get('version_id') else None)
+            previous_rules = json.loads(previous['metadata']).get('rules',{}) if previous else {}
+            if 'overall' not in incoming_rules and 'overall' in previous_rules:
+                incoming_rules['overall'] = previous_rules['overall']
+            if isinstance(weather,dict) and 'scotlandWeight' not in weather and 'scotlandWeight' in previous_rules.get('weather',{}):
+                weather['scotlandWeight'] = previous_rules['weather']['scotlandWeight']
         refs = []
         payloads = []
         for row in rows:
@@ -226,8 +245,6 @@ class GoldenRulesStore:
             payloads.append((body_id,payload))
         metadata_text = encoded(metadata)
         signature = hashlib.sha256(encoded({'reports':refs,'metadata':metadata}).encode()).hexdigest()
-        head = self.head()
-        existing = self.versions.find_one({'_id':mutation_id})
         if existing and (existing['signature']!=signature or existing['by']!=str(uid) or existing['base_revision']!=base_revision):
             raise InvalidWorkspace('This request identifier was already used for different changes.')
         if mutation_id in head.get('recent_versions',[]) and existing:
