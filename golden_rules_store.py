@@ -128,8 +128,8 @@ def validate_workspace(value):
             elif key in ('coldAmber','coldRed'):
                 if not number(val, -50, 50):
                     raise InvalidWorkspace('Weather temperature thresholds are invalid.')
-            elif key in ('greenMax','amberMax','tolerance','target','windAmber','windRed'):
-                if not number(val, 0, 100 if key in ('target','tolerance') else 9999):
+            elif key in ('greenMax','amberMax','tolerance','target','windAmber','windRed','scotlandWeight'):
+                if not number(val, 0, 100 if key in ('target','tolerance','scotlandWeight') else 9999):
                     raise InvalidWorkspace('A scoring threshold is invalid.')
             else:
                 raise InvalidWorkspace('An unsupported scoring rule field was supplied.')

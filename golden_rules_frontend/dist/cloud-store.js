@@ -1,5 +1,5 @@
-import{REPORT_KEY,VIS_KEY,makeWorkspace,validateWorkspace,BACKUP_FORMAT}from'./workspace-backup.js?v=20261214-cloud1';
-import{toCore,withCore,viewPreferences,same,mergeCore,setAt,hasData,conflictLabel,conflictValue}from'./shared-model.js?v=20261214-cloud1';
+import{REPORT_KEY,VIS_KEY,makeWorkspace,validateWorkspace,BACKUP_FORMAT}from'./workspace-backup.js?v=20261214-events1';
+import{toCore,withCore,viewPreferences,same,mergeCore,setAt,hasData,conflictLabel,conflictValue}from'./shared-model.js?v=20261214-events1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const apiBase=new URL('api/',new URL('./',import.meta.url)).href;
 export async function openSharedWorkspace(){

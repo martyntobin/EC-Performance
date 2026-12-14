@@ -1,4 +1,4 @@
-export const DEFAULT_WEATHER_RULES={windAmber:40,windRed:60,coldAmber:0,coldRed:-3};
+export const DEFAULT_WEATHER_RULES={windAmber:40,windRed:60,coldAmber:0,coldRed:-3,scotlandWeight:10};
 const normal=s=>String(s||'').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim();
 function isNegated(text,index){const before=text.slice(Math.max(0,index-65),index).toLowerCase().split(/\b(?:but|however|although)\b/).at(-1);return/\b(?:no|without|not expecting|not expected|unlikely|no risk of)\b[^.!?;]{0,45}$/.test(before);}
 const negatedAfter=(text,index,length)=>/^\s*(?:(?:is|are|was|were)\s+)?(?:not (?:expected|forecast|likely)|unlikely|ruled out)\b/i.test(text.slice(index+length,index+length+45));
@@ -26,3 +26,21 @@ export function assessWeather(input,rules=DEFAULT_WEATHER_RULES,minimum=null){co
  ['Amber',/\b(?:dense|freezing)\s+fog\b/i,'Dense / freezing fog forecast: visibility and icing risk'],
  ];for(const[rag,re,reason]of hazards)if(present(text,re))add(rag,reason);
  const red=triggers.find(t=>t.rag==='Red'),amber=triggers.find(t=>t.rag==='Amber');if(red||amber)return{rag:red?'Red':'Amber',reason:(red||amber).reason,triggers,wind,minimum:low};if(/\b(?:unavailable|awaited|not received|no forecast)\b/i.test(text))return{rag:'Not assessed',reason:'Forecast has gaps; no complete weather assessment',triggers};return{rag:'Green',reason:'Reported forecast benign; no service-impact triggers detected',triggers,wind,minimum:low};}
+
+// Service exposure affects the combined route score, never the regional hazard rating.
+export function weightWeather(scores,rules=DEFAULT_WEATHER_RULES){
+ const supplied=rules.scotlandWeight,scotlandWeight=typeof supplied==='number'&&Number.isFinite(supplied)&&supplied>=0&&supplied<=100?supplied:10,coreWeight=100-scotlandWeight;
+ const severity={Green:0,Amber:1,Red:2},worst=items=>items.filter(x=>x.rag in severity).sort((a,b)=>severity[b.rag]-severity[a.rag])[0];
+ const core=scores.filter(x=>!/scotland/i.test(x.region)),scotland=scores.filter(x=>/scotland/i.test(x.region));
+ const groups=[{name:'LNE / East Coast',items:core,weight:coreWeight},{name:'Scotland',items:scotland,weight:scotlandWeight}].filter(g=>g.weight>0).map(g=>({...g,worst:worst(g.items),complete:g.items.length>0&&g.items.every(x=>x.rag in severity)}));
+ const complete=groups.every(g=>g.complete),assessed=groups.filter(g=>g.worst).length,index=groups.reduce((sum,g)=>sum+(g.worst?severity[g.worst.rag]*g.weight/100:0),0),severe=groups.some(g=>g.worst?.rag==='Red');
+ let rag=index>=1.5?'Red':index>=.5||severe?'Amber':complete?'Green':'Not assessed';
+ const primary=groups.filter(g=>g.worst).sort((a,b)=>b.weight-a.weight)[0],severeGroup=groups.filter(g=>g.worst?.rag==='Red').sort((a,b)=>b.weight-a.weight)[0];
+ let reason=groups.map(g=>`${g.name} ${g.worst?.rag||'not assessed'} (${g.weight}%)`).join(' · ');
+ if(rag==='Amber'&&primary?.worst.rag==='Green'&&severeGroup)reason+=`. Severe ${severeGroup.name} risk retained as Amber: ${severeGroup.worst.reason}`;
+ else if(rag==='Red'||rag==='Amber')reason+=primary?`. ${primary.worst.reason}`:'';
+ else if(rag==='Green')reason+='. Main-route forecast benign; limited-exposure regional warnings stay visible in detail.';
+ else reason+='. Missing regional evidence prevents a Green score.';
+ const weatherRisks=scores.map(s=>({...s,weight:/scotland/i.test(s.region)?scotlandWeight:coreWeight})).sort((a,b)=>b.weight-a.weight);
+ return{rag,complete,assessed,total:groups.length,reason,weatherRisks,weightedIndex:Math.round(index*1000)/1000,serviceWeights:{core:coreWeight,scotland:scotlandWeight}};
+}

@@ -164,3 +164,10 @@ Earlier browser data on the new domain migrates automatically only for the owner
 Build with `npm ci --prefix golden_rules_frontend` then `npm run build --prefix golden_rules_frontend`, after installing the Python requirements. Keep the existing start command. The build generates self-hosted mail/PDF/OCR readers and official logo files from pinned sources; English OCR data is SHA-256 verified. No imported reports, supplied email samples, screenshots or backups belong in this public repository. Protected frontend assets remain outside Flask's public static directory. The Golden Rules CSP permits its local workers without weakening the portal CSP.
 
 Validate locally with email delivery disabled and a mocked MongoDB database. Run Python tests with `TEST_MONGODB_URI` unset, plus `npm test --prefix golden_rules_frontend`, `npm run check --prefix golden_rules_frontend` and the full frontend build. After pushing, monitor Render deployment status only; do not exercise production accounts or data.
+
+
+Daily comparison cells and VIS daily scores show internal and external event excerpts on hover or keyboard focus. They use the selected report's explicit results date, including a following-day email beyond the visible week. Missing dated source evidence is labelled rather than guessed. Excerpts are shortened source wording, with the existing source view available for full detail.
+
+ESR and fleet restriction drill-downs use a day selector and readable detail panels. Counted ESRs and excluded entries remain separate; fleet units are visible first, with vehicles, workings and original wording in disclosures. Printed/exported one-page summaries stay collapsed.
+
+Weather combines regional risk using editable service exposure, default LNE / East Coast 90% and Scotland 10%. Regional Green/Amber/Red are 0/1/2; exposure-weighted scores of 0.5 and 1.5 trigger Amber and Red. Severe hazards in a region with nonzero exposure retain at least Amber. Missing required regional evidence prevents Green. The original regional hazard classification remains visible; the existing two-consecutive-Red-days weekly policy still applies.

@@ -189,3 +189,11 @@ def test_larger_workspace_request_limit_is_scoped_to_authenticated_save(env):
     app,_=env;admin=owner(app);value=workspace();value['reports']['reports'][0]['rawText']+='x'*40000
     assert api_save(admin,value).status_code==200
     assert admin.post('/login',base_url=BASE,data={'oversized':'x'*40000}).status_code==413
+
+
+def test_weather_service_exposure_is_shared_and_validated(store):
+    value=workspace();value['vis']['rules']['weather']={'scotlandWeight':10}
+    assert save(store,value)['workspace']['vis']['rules']['weather']['scotlandWeight']==10
+    for invalid in (-1,101,'10',True):
+        value['vis']['rules']['weather']['scotlandWeight']=invalid
+        with pytest.raises(InvalidWorkspace):validate_workspace(value)

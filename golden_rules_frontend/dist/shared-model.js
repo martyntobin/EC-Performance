@@ -1,5 +1,5 @@
-import {resolveRules} from './vis-model.js?v=20261214-cloud1';
-import {BACKUP_FORMAT} from './workspace-backup.js?v=20261214-cloud1';
+import {resolveRules} from './vis-model.js?v=20261214-events1';
+import {BACKUP_FORMAT} from './workspace-backup.js?v=20261214-events1';
 const copy=value=>value===undefined?undefined:structuredClone(value);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const stable=value=>Array.isArray(value)?value.map(stable):object(value)?Object.fromEntries(Object.keys(value).sort().map(k=>[k,stable(value[k])])):value;

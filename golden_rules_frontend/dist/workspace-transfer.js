@@ -1,4 +1,4 @@
-import {makeWorkspace,validateWorkspace,MAX_BACKUP_BYTES} from './workspace-backup.js?v=20261214-cloud1';
+import {makeWorkspace,validateWorkspace,MAX_BACKUP_BYTES} from './workspace-backup.js?v=20261214-events1';
 export function createWorkspaceTransfer(api){
  let pending=null,local=false;const input=document.querySelector('#workspace-backup');
  function download(backup,label='Workspace'){api.shared.download(backup,'Golden_Rules_'+label+'_'+new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London'}).format(new Date())+'.json');}
