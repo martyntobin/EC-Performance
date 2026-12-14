@@ -10,6 +10,7 @@
     <option value="">All owners</option>
     {% for value,label in action_owners %}<option value="{{ value }}" {% if request.args.get('owner')==value %}selected{% endif %}>{{ label }}</option>{% endfor %}
   </select></label>
+  <label class="field"><span>Search title, reference or person</span><input type="search" name="q" maxlength="120" value="{{ request.args.get('q','') }}"></label>
   <button class="secondary">Apply filters</button>
   <a href="{{ url_for('planning.listing',kind='action',view='mine' if mine_only else 'all') }}">Clear</a>
 </form>

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><!--golden-config--><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Compare daily LNER service delivery reports side by side to update your operational golden rules tracker."><meta name="theme-color" content="#ce132e"><title>Golden Rules · LNER operational review</title><link rel="stylesheet" href="styles.css?v=20261214-events1"><link rel="stylesheet" href="vis.css?v=20261214-weekly1"></head>
-<body data-cloud-loading>
-<a class="skip" href="#comparison">Skip to comparison</a>
+<body class="vis-mode" data-cloud-loading>
+<a class="skip" href="#vis-workspace">Skip to VIS summary</a>
 <header class="masthead"><a class="brand" href="#" aria-label="Golden rules"><img class="masthead-lner-logo" src="brand/lner.png" alt="LNER"><span><strong>Golden rules</strong></span></a><a class="purpose toolkit-return" href="https://portal.ecperformance.co.uk/workspace">Performance toolkit</a><img class="masthead-nr-logo" src="brand/network-rail.png" alt="Network Rail"></header>
 <section id="shared-workspace-status" class="shared-status" aria-label="Shared workspace status"><strong>Loading shared Golden Rules…</strong></section>
 <main>
@@ -10,9 +10,9 @@
 <div id="import-progress" class="import-progress" hidden><div><strong id="progress-label">Reading emails</strong><span id="progress-count"></span></div><progress id="progress-bar" max="100" value="0"></progress></div>
 <div id="import-errors" class="import-errors" role="alert" hidden></div>
 <section id="report-summary" class="report-summary"></section>
-<div class="workspace-tabs" role="tablist" aria-label="Golden rules workspace"><button id="compare-tab" role="tab" data-workspace="compare" aria-selected="true" aria-controls="comparison" class="selected">Daily comparison</button><button id="vis-tab" role="tab" data-workspace="vis" aria-selected="false" aria-controls="vis-workspace">VIS one-page summary</button><a class="toolkit-return" href="https://portal.ecperformance.co.uk/workspace">Toolkit</a></div>
-<section id="vis-workspace" aria-label="VIS one-page summary" hidden></section>
-<section id="comparison" aria-label="Email comparison" tabindex="-1">
+<div class="workspace-tabs" role="tablist" aria-label="Golden rules workspace"><button id="compare-tab" role="tab" data-workspace="compare" aria-selected="false" aria-controls="comparison">Daily comparison</button><button id="vis-tab" role="tab" data-workspace="vis" aria-selected="true" aria-controls="vis-workspace" class="selected">VIS one-page summary</button><a class="toolkit-return" href="https://portal.ecperformance.co.uk/workspace">Toolkit</a></div>
+<section id="vis-workspace" aria-label="VIS one-page summary" tabindex="-1"></section>
+<section id="comparison" aria-label="Email comparison" tabindex="-1" hidden>
 <div class="comparison-toolbar"><nav id="categories" aria-label="Report sections"></nav><div class="table-tools"><button class="small-button" id="copy-button">Copy table</button><button class="small-button" id="csv-button">Download CSV</button><button class="small-button" id="expand-button">Expand table</button></div></div>
 <div class="range-toolbar"><div class="range-picker"><button class="small-button" id="previous-button" aria-label="Previous seven days">Previous 7</button><label>First day <input type="date" id="start-date"></label><button class="small-button" id="next-button" aria-label="Next seven days">Next 7</button></div><span id="range-caption"></span></div>
 <div id="table-root"></div>
@@ -25,5 +25,5 @@
 <input type="file" id="files" accept=".msg,.eml,.txt,.text,.html,.htm,.pdf,.png,.jpg,.jpeg,.webp,.csv,.tsv" multiple hidden>
 <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-heading"><div><small id="dialog-subtitle"></small><h2 id="dialog-title"></h2></div><button class="close-button" id="close-dialog" aria-label="Close dialog">×</button></div><div id="dialog-body"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script type="module" src="app.js?v=20261214-weekly1"></script>
+<script type="module" src="app.js?v=20261214-defaultvis1"></script>
 </body></html>

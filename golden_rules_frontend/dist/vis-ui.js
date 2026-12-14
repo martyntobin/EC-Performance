@@ -14,7 +14,7 @@ const option=(value,selected,label=value)=>`<option value="${esc(value)}" ${valu
 export function createVIS(api){
  const expanded=new Set(),detailDays=new Map();
  let performanceOriginal=null;
- let state={version:1,view:'compare',rules:structuredClone(DEFAULT_RULES),reviews:{},sessions:{},performance:{}},model,context;
+ let state={version:1,view:'vis',rules:structuredClone(DEFAULT_RULES),reviews:{},sessions:{},performance:{}},model,context;
  function reload(){try{const saved=JSON.parse(api.storage.getItem(KEY)||'null');if(saved?.version===1){state={...state,...saved,performance:saved.performance&&typeof saved.performance==='object'?saved.performance:{},rules:resolveRules(saved.rules),reviews:saved.reviews&&typeof saved.reviews==='object'?saved.reviews:{},sessions:saved.sessions&&typeof saved.sessions==='object'?saved.sessions:{}};}}catch{}applyView();}
  reload();
  const host=document.querySelector('#vis-workspace');
@@ -44,7 +44,7 @@ export function createVIS(api){
  <div class="vis-review-week"><span>REVIEW WEEK</span><strong>${dateLabel(model.startDate)} – ${dateLabel(model.endDate)}</strong><small>7-day operational review</small></div>
  <table class="vis-matrix" aria-label="VIS component scores by actual review day"><colgroup><col class="vis-area-col"><col class="vis-component-col">${model.dates.map(()=>'<col class="vis-day-col">').join('')}<col class="vis-week-col"><col class="vis-reason-col"></colgroup><thead><tr><th>Area</th><th>Component</th>${model.dates.map(d=>`<th class="vis-day-head" ${staticView?'':`data-event-day="${d}"`}>${esc(dayLabel(d))}</th>`).join('')}<th title="Two consecutive Red days make the component Red for the week; isolated Red days make it Amber.">Weekly RAG</th><th>Notes</th></tr></thead><tbody>${model.rows.map((r,index)=>matrixRow(r,index,staticView)).join('')}</tbody></table>
  </article>`;}
- function applyView(){document.body.classList.toggle('vis-mode',state.view==='vis');document.querySelector('#comparison').hidden=state.view==='vis';document.querySelector('#vis-workspace').hidden=state.view!=='vis';document.querySelectorAll('[data-workspace]').forEach(b=>{const selected=b.dataset.workspace===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});}
+ function applyView(){const skip=document.querySelector('.skip');if(skip){skip.href=state.view==='vis'?'#vis-workspace':'#comparison';skip.textContent=state.view==='vis'?'Skip to VIS summary':'Skip to comparison';}document.body.classList.toggle('vis-mode',state.view==='vis');document.querySelector('#comparison').hidden=state.view==='vis';document.querySelector('#vis-workspace').hidden=state.view!=='vis';document.querySelectorAll('[data-workspace]').forEach(b=>{const selected=b.dataset.workspace===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});}
  function setView(view){state.view=view==='vis'?'vis':'compare';applyView();save();render();}
  function render(){makeModel();host.innerHTML=`<div class="vis-toolbar"><div class="vis-review-control"><label>Review first day <input type="date" id="vis-start" value="${model.startDate}"></label><span>7 calendar days · editable RAG rules</span></div><div class="vis-toolbar-buttons"><button class="button secondary" data-workspace-export>Export workspace</button><button class="button secondary" data-workspace-import ${api.canEdit()?'':'disabled'}>Restore workspace</button><button class="button secondary" data-vis-add ${api.canEdit()?'':'disabled'}>Add reports</button><button class="button secondary" data-vis-rules>Scoring rules</button><button class="button secondary" data-vis-present>Present</button><button class="button secondary" data-vis-download>Download one-page</button><button class="button primary" data-vis-print>Print / save PDF</button></div></div>${paper()}`;if(document.body.classList.contains('vis-present'))requestAnimationFrame(fitPresentation);}
  function sourceButton(d,label='View source'){return d.sourceDate?`<button class="text-button" type="button" data-vis-evidence-date="${d.sourceDate}" data-vis-evidence-section="${esc(d.section)}" data-vis-evidence-id="${esc(d.sourceId||'')}">${label}</button>`:'';}
@@ -68,6 +68,7 @@ export function createVIS(api){
  function fitPresentation(){if(!document.body.classList.contains('vis-present'))return;const paper=host.querySelector('.vis-paper');if(!paper)return;paper.style.transform='';const available=window.innerHeight-20,height=paper.getBoundingClientRect().height,scale=Math.min(1,available/height);paper.style.transform=`scale(${scale})`;paper.style.transformOrigin='top center';host.style.height=available+'px';}
  function exitPresentation(){document.body.classList.remove('vis-present');host.style.height='';const paper=host.querySelector('.vis-paper');if(paper)paper.style.transform='';}
  document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)exitPresentation();else requestAnimationFrame(fitPresentation);});document.addEventListener('keydown',e=>{if(e.key==='Escape')exitPresentation();});window.addEventListener('resize',()=>requestAnimationFrame(fitPresentation));
- setView(state.view);
+ // Each fresh visit opens the meeting summary; tab changes still work in this visit.
+ setView('vis');
  return{render,setView,reload};
 }

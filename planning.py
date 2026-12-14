@@ -625,9 +625,37 @@ def register_planning(app, db, hierarchy, protected, page):
             if forum: query['forum_id']={'$in':['',None]} if forum=='__none__' else forum
             if request.args.get('owner'):
                 query={'$and':[query,selected_owner_query(request.args['owner'])]}
-        if term and kind != 'action':
+        if term:
             search = {'$regex': re.escape(term), '$options': 'i'}
-            query = {'$and': [query, {'$or': [{'title': search}, {'reference': search}]}]}
+            matches = [{'title': search}, {'reference': search}]
+            if kind in ('plan', 'risk', 'action'):
+                people = list(db.users.find({'$or': [{'name': search}, {'email': search}]}, {'email': 1}))
+                ids = [str(person['_id']) for person in people]
+                emails = [person['email'] for person in people if person.get('email')]
+                roles = ('accountable', 'responsible', 'lead') if kind == 'plan' else ('owner',)
+                for role in roles:
+                    if ids:
+                        matches.append({role + '_id': {'$in': ids}})
+                    unlinked = {role + '_id': {'$in': ['', None]}}
+                    addresses = [{role + '_email': search}]
+                    if emails:
+                        addresses.append({role + '_email': {'$in': emails}})
+                    matches.append({'$and': [unlinked, {'$or': addresses}]})
+                    # Imported names count only while they describe the current assignment.
+                    source = 'legacy_source.contacts.' + role
+                    matches.append({'$and': [unlinked, {source + '.name': search},
+                        {role + '_email': {'$nin': ['', None]}},
+                        {'$expr': {'$eq': [
+                            {'$toLower': {'$ifNull': ['$' + role + '_email', '']}},
+                            {'$toLower': {'$ifNull': ['$' + source + '.email', '']}}]}}]})
+                if kind != 'plan':
+                    matches.append({'owner_id': {'$in': ['', None]},
+                        'owner_email': {'$in': ['', None]}, 'external_owner': search})
+                if kind == 'risk':
+                    matches.extend([{'additional_owners.name': search}, {'additional_owners.email': search}])
+                    if emails:
+                        matches.append({'additional_owners.email': {'$in': emails}})
+            query = {'$and': [query, {'$or': matches}]}
         return query
 
     @bp.get('/planning/<kind>/map-records')

@@ -3,7 +3,7 @@ import{openSharedWorkspace}from'./cloud-store.js?v=20261214-weekly1';
 import{createWorkspaceTransfer}from'./workspace-transfer.js?v=20261214-weekly1';
 import{reviewSnapshot}from'./tsrdb-ui.js?v=20261214-cloud1';
 import{isSnapshotText,parseSnapshotTable,delimitedRows}from'./tsrdb.js?v=20261214-cloud1';
-import{createVIS}from'./vis-ui.js?v=20261214-weekly1';
+import{createVIS}from'./vis-ui.js?v=20261214-defaultvis1';
 import{restrictionChange}from'./nr-restrictions.js?v=20261214-cloud1';
 import{extractReport,splitPasted,comparisonRows,addDays,dayLabel,dateLabel,validDate,csv,iso,mergeDaySources}from'./extract.js?v=20261214-weekly1';
 const $=s=>document.querySelector(s),KEY='golden-rules-email-comparison-v2';
