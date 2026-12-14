@@ -1,4 +1,4 @@
-import{TSRDB_COLUMNS,mappedRows,snapshotSummary,snapshotCSV,buildSnapshot}from'./tsrdb.js?v=20261214-toolkit1';
+import{TSRDB_COLUMNS,mappedRows,snapshotSummary,snapshotCSV,buildSnapshot}from'./tsrdb.js?v=20261214-cloud1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const opt=(value,label,selected)=>`<option value="${value}" ${value===selected?'selected':''}>${label}</option>`;
 export function reviewSnapshot(parsed,api){return new Promise(resolve=>{

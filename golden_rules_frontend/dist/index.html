@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Compare daily LNER service delivery reports side by side to update your operational golden rules tracker."><meta name="theme-color" content="#142435"><title>Golden Rules · Daily Email Comparison</title><link rel="stylesheet" href="styles.css?v=20261214-toolkit1"><link rel="stylesheet" href="vis.css?v=20261214-toolkit1"></head>
-<body>
+<html lang="en"><head><!--golden-config--><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Compare daily LNER service delivery reports side by side to update your operational golden rules tracker."><meta name="theme-color" content="#142435"><title>Golden Rules · Daily Email Comparison</title><link rel="stylesheet" href="styles.css?v=20261214-cloud1"><link rel="stylesheet" href="vis.css?v=20261214-cloud1"></head>
+<body data-cloud-loading>
 <a class="skip" href="#comparison">Skip to comparison</a>
 <header class="masthead"><a class="brand" href="#" aria-label="Golden rules daily comparison"><img class="masthead-lner-logo" src="brand/lner.png" alt="LNER"><span><strong>Golden rules</strong><small>DAILY EMAIL COMPARISON</small></span></a><a class="purpose toolkit-return" href="https://portal.ecperformance.co.uk/workspace">Performance toolkit</a><img class="masthead-nr-logo" src="brand/network-rail.png" alt="Network Rail"></header>
+<section id="shared-workspace-status" class="shared-status" aria-label="Shared workspace status"><strong>Loading shared Golden Rules…</strong></section>
 <main>
 <div class="page-title"><div><h1>The same information. Side by side.</h1><p>Drop in your daily reports, then compare each day before updating your golden rules tracker.</p></div><div class="title-actions"><button class="button secondary" data-workspace-export>Export workspace</button><button class="button secondary" data-workspace-import>Restore workspace</button><button class="button secondary" id="paste-button">Paste emails / table</button><button class="button primary" id="add-button">Add reports / snapshot</button></div></div>
 <section id="drop-zone" class="drop-zone" aria-label="Drop daily email reports" tabindex="0" role="button"><div class="drop-symbol" aria-hidden="true">＋</div><div><strong>Drop daily emails, NR readiness PDFs or ESR snapshots here</strong><p>Emails · NR readiness PDFs · ESR screenshots (.png / .jpg / .webp), CSV or copied tables</p></div><button class="button secondary" id="choose-button" type="button">Choose files</button></section>
@@ -18,11 +19,11 @@
 <div class="table-note"><span>Readiness uses the report’s “today” date. TSDB counts are shifted into the actual results day; each cell identifies its source email. Other yesterday rows retain their results-date label.</span><span><b>Not found</b> = missing or unrecognised text · <b>No report</b> = that day is not loaded</span></div>
 </section>
 <div id="empty-help" class="empty-help"></div>
-<footer><span id="storage-status">Reports stay in this browser. Export or copy the comparison to use in Excel.</span><button class="text-button" id="clear-button">Clear reports</button></footer>
+<footer><span id="storage-status">Shared reports and assessments save to MongoDB. Export or copy the comparison for Excel.</span><button class="text-button" id="clear-button">Clear reports</button></footer>
 </main>
 <input type="file" id="workspace-backup" accept=".json,application/json" hidden>
 <input type="file" id="files" accept=".msg,.eml,.txt,.text,.html,.htm,.pdf,.png,.jpg,.jpeg,.webp,.csv,.tsv" multiple hidden>
 <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-heading"><div><small id="dialog-subtitle"></small><h2 id="dialog-title"></h2></div><button class="close-button" id="close-dialog" aria-label="Close dialog">×</button></div><div id="dialog-body"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script type="module" src="app.js?v=20261214-toolkit1"></script>
+<script type="module" src="app.js?v=20261214-cloud1"></script>
 </body></html>

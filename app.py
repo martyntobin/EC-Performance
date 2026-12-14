@@ -117,6 +117,9 @@ def create_app(config=None, database=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
     @app.before_request
     def feedback_upload_limits():
+        if request.method == 'POST' and request.endpoint == 'golden_rules.save_state':
+            from golden_rules_store import MAX_REQUEST
+            request.max_content_length = MAX_REQUEST
         # Run before CSRFProtect reads form data. PBR has several bounded text
         # sections; allow their URL-encoded Unicode content at the field limits.
         if request.method == 'POST' and request.endpoint == 'planning.pbr':
@@ -716,7 +719,7 @@ def create_app(config=None, database=None):
         app.register_error_handler(code, handler)
     from user_management import UserManagement
     app.extensions['user_management'] = UserManagement(database, hierarchy, page)
-    register_golden_rules(app, protected)
+    register_golden_rules(app, database, protected, throttle)
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     recover_ilr_submission = register_ilr(app, database, protected, page, visitor_limit)

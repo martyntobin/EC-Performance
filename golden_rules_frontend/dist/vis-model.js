@@ -1,10 +1,10 @@
-import{redExplanation}from'./red-explanation.js?v=20261214-toolkit1';
+import{redExplanation}from'./red-explanation.js?v=20261214-cloud1';
 import{fitterDetails}from'./fitter.js';
 import{assessWeather,DEFAULT_WEATHER_RULES}from'./weather-rag.js';
-import {selectRestrictions,MOM_LOCATIONS} from './nr-scope.js?v=20261214-toolkit1';
-import {addDays, dayLabel, validDate, BASE_LOCATIONS,actualResultsIndex,tsdbReading} from './extract.js?v=20261214-toolkit1';
-import{crewReading}from'./crew.js?v=20261214-toolkit1';
-export{crewGaps}from'./crew.js?v=20261214-toolkit1';
+import {selectRestrictions,MOM_LOCATIONS} from './nr-scope.js?v=20261214-cloud1';
+import {addDays, dayLabel, validDate, BASE_LOCATIONS,actualResultsIndex,tsdbReading} from './extract.js?v=20261214-cloud1';
+import{crewReading}from'./crew.js?v=20261214-cloud1';
+export{crewGaps}from'./crew.js?v=20261214-cloud1';
 
 export const RAGS=['Green','Amber','Red','Not assessed'];
 export const COMPONENTS=[

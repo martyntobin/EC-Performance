@@ -1,4 +1,4 @@
-import{classifyRestriction,selectRestrictions}from'./nr-scope.js?v=20261214-toolkit1';
+import{classifyRestriction,selectRestrictions}from'./nr-scope.js?v=20261214-cloud1';
 export const TSRDB_COLUMNS=[['ref','Ref'],['controlRef','Control Ref'],['category','Category'],['status','TSR Status'],['du','DU'],['elr','ELR'],['line','Line'],['from','From'],['to','To'],['speed','Speed'],['start','Start'],['end','End'],['reason','Reason']];
 const clean=s=>String(s??'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
 const canon=s=>clean(s).toLowerCase().replace(/[^a-z0-9]/g,'');

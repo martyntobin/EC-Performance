@@ -14,7 +14,7 @@ def test_requires_toolkit_login_for_page_and_every_asset(env):
         assert r.headers['Cache-Control'] == 'no-store'
 
 
-def test_existing_owner_can_load_tool_and_approved_member_cannot(env):
+def test_all_active_approved_accounts_can_load_tool(env):
     app, db = env
     c = owner(app)
     r = get(c, '/golden-rules/')
@@ -23,7 +23,7 @@ def test_existing_owner_can_load_tool_and_approved_member_cannot(env):
     member, user = request_member(app, db)
     activate(member, issue(c, str(user['_id'])))
     for asset in ['', 'app.js', 'ocr/core/tesseract-core-lstm.wasm.js']:
-        assert get(member, '/golden-rules/' + asset).status_code == 403
+        assert get(member, '/golden-rules/' + asset).status_code == 200
 
 
 def test_tool_headers_are_scoped_and_all_dependencies_are_same_origin(env):
@@ -71,13 +71,13 @@ def test_gr_host_opens_tool_directly_and_redirects_back_after_sign_in(env):
     assert c.get('/register', base_url=GR).status_code == 404
 
 
-def test_toolkit_link_is_owner_only_and_existing_account_routes_stay_local(env):
+def test_toolkit_link_is_available_to_approved_accounts_and_account_routes_stay_local(env):
     app, db = env
     c = owner(app)
     assert b'https://gr.ecperformance.co.uk' in get(c, '/workspace').data
     member, user = request_member(app, db)
     activate(member, issue(c, str(user['_id'])))
-    assert b'https://gr.ecperformance.co.uk' not in get(member, '/workspace').data
+    assert b'https://gr.ecperformance.co.uk' in get(member, '/workspace').data
     assert get(c, '/').location == '/workspace'
 
 

@@ -1,7 +1,7 @@
-import{buildSnapshot}from'./tsrdb.js?v=20261214-toolkit1';
+import{buildSnapshot}from'./tsrdb.js?v=20261214-cloud1';
 import{fitterDetails}from'./fitter.js';
-import{selectRestrictions,MOM_LOCATIONS}from'./nr-scope.js?v=20261214-toolkit1';
-import{parseNrRestrictions}from'./nr-restrictions.js?v=20261214-toolkit1';
+import{selectRestrictions,MOM_LOCATIONS}from'./nr-scope.js?v=20261214-cloud1';
+import{parseNrRestrictions}from'./nr-restrictions.js?v=20261214-cloud1';
 const MONTHS=['january','february','march','april','may','june','july','august','september','october','november','december'];
 export const iso=d=>new Date(d).toISOString().slice(0,10);
 export const addDays=(d,n)=>iso(new Date(d+'T12:00:00Z').getTime()+n*86400000);

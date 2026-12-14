@@ -19,3 +19,11 @@ dialog:has(.tsrdb-review){width:min(96vw,1750px);max-width:1750px}.tsrdb-setting
 .masthead{border-bottom-color:#ce132e}.masthead-lner-logo{width:112px;height:65px;object-fit:contain;display:block}.masthead-nr-logo{width:132px;height:50px;object-fit:contain;display:block}.brand{gap:20px}.button.primary{background:#ce132e;border-color:#ce132e}.button.primary:hover{background:#aa0829}.workspace-tabs button.selected{color:#a8082a}
 
 .toolkit-return{color:#9c1735;font-size:14px;font-weight:600;text-decoration:none;align-self:center}.workspace-tabs>.toolkit-return{margin-left:auto;padding:12px}.toolkit-return:hover{text-decoration:underline}
+
+/* The shared status stays visible in comparison and VIS views. */
+.shared-status{margin:14px auto 0;max-width:1800px;padding:12px 18px;border:1px solid #d6e1e5;border-left:4px solid #337b69;border-radius:6px;background:#f5faf8;display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:13px;color:#243a43}
+.shared-status>div:first-child{display:flex;flex-wrap:wrap;gap:5px 16px;align-items:baseline}.shared-status strong{font-size:14px}.shared-status span{color:#48636b}.shared-status button{background:white;border:1px solid #b8cdd2;border-radius:4px;padding:6px 10px;color:#243a43;cursor:pointer;font:inherit}.shared-actions{display:flex;gap:7px;flex-wrap:wrap}.shared-saving{border-left-color:#b88512;background:#fffaf0}.shared-error{border-left-color:#c8102e;background:#fff2f4}.shared-error span{color:#941e33}
+body[data-cloud-loading] main{display:none}.drop-zone[aria-disabled=true]{cursor:default;opacity:.65}.cloud-conflicts section{border-top:1px solid #dce4e8;padding:12px 0}.cloud-conflicts h3{margin:0 0 10px;font-size:15px}.cloud-conflicts label{display:flex;align-items:flex-start;gap:8px;margin:8px 0;overflow-wrap:anywhere}.cloud-history>div{display:flex;gap:16px;align-items:center;justify-content:space-between;border-bottom:1px solid #dce4e8;padding:12px 0}.cloud-history small{display:block;color:#62737e;margin-top:4px}.form-label select{width:100%;padding:10px;border:1px solid #b8cdd2;border-radius:4px;background:#fff;font:inherit}
+@media(max-width:850px){.shared-status{margin:10px 12px;align-items:flex-start;flex-direction:column;gap:10px}}
+@media print{.shared-status{display:none!important}}
+body.vis-present .shared-status{display:none}
