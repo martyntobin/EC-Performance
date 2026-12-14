@@ -13,11 +13,11 @@ from bson import ObjectId
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
-from itsdangerous import URLSafeSerializer
+from itsdangerous import BadSignature, URLSafeSerializer, URLSafeTimedSerializer
 
 import ilr_mail
 
-PUBLIC_ENDPOINTS = {'ilr.respond', 'ilr.unlock', 'ilr.leave'}
+PUBLIC_ENDPOINTS = {'ilr.invitation', 'ilr.respond', 'ilr.unlock', 'ilr.leave'}
 DEFAULT_QUESTIONS = [
     ('What was your role in the incident and which part of the response were you involved in?', True),
     ('From your perspective, what happened? Include the key sequence of events and timings where known.', True),
@@ -46,6 +46,7 @@ def can_manage(user):
 class ILR:
     def __init__(self, app, db):
         self.app, self.db = app, db
+        self.grants = URLSafeTimedSerializer(app.secret_key, salt='ilr-questionnaire')
         self.reviews, self.responses, self.mail = db.ilr_reviews, db.ilr_responses, db.ilr_mail
         self.reviews.create_index('reference', unique=True)
         self.reviews.create_index([('created_by', 1), ('updated', -1)])
@@ -101,7 +102,9 @@ class ILR:
         return identity+'.'+signature
 
     def link(self, review, participant):
-        return self.app.config['PUBLIC_BASE_URL'].rstrip('/')+'/ilr/respond#'+self.token(review, participant)
+        # The visible prefix distinguishes invitations. Only the signed fragment grants access.
+        path = '/ilr/respond/' + participant['id'][:12]
+        return self.app.config['PUBLIC_BASE_URL'].rstrip('/') + path + '#' + self.token(review, participant)
 
     def action_token(self, review, recommendation):
         return URLSafeSerializer(self.app.secret_key, salt='ilr-recommendation-action').dumps({
@@ -152,8 +155,18 @@ class ILR:
                         'theme_ids': review.get('response_themes', {}).get(identity, [])})
         return answers, responses
 
-    def private(self):
-        access = session.get('ilr_access', {})
+    def private(self, pid):
+        # Separate cookie paths let tabs work independently. Signing also binds the
+        # grant to this participant and browser even if a cookie is sent on the wrong path.
+        if not session.get('ilr_browser') or not pid:
+            return None, None
+        try:
+            access = self.grants.loads(request.cookies.get('ilr_questionnaire', ''),
+                                       max_age=self.app.permanent_session_lifetime.total_seconds())
+        except BadSignature:
+            return None, None
+        if access['participant'] != pid or access['browser'] != session['ilr_browser']:
+            return None, None
         review = self.reviews.find_one({'_id': access.get('review'), 'access_expires': {'$gt': now()}})
         participant = next((p for p in review['participants'] if p['id']==access.get('participant')
                             and hmac.compare_digest(p['version'], access.get('version', ''))), None) if review else None
@@ -398,15 +411,25 @@ def register_ilr(app, db, protected, page, visitor_limit):
 
     def recover_response():
         visitor_limit('ilr-form-refresh', 30)
-        review, participant = service.private()
+        review, participant = service.private(request.view_args.get('pid'))
         if not participant:
             return public_page(error='Your response has not been saved. Reopen your invitation link to continue.'), 400
         response = service.responses.find_one({'_id': participant['id']}) or {'revision': 0, 'answers': {}}
         return public_page(review=review, participant=participant, response=response,
             error='Your response has not been saved. The form has been refreshed and your entries are still below. Check them and press Save draft or Submit response again.'), 400
 
+    @bp.get('/ilr/respond')
+    @bp.get('/ilr/respond/<code>')
+    def invitation(code=None):
+        # Old invitations use /ilr/respond#token. Always process the fragment on
+        # a neutral page, even when another questionnaire is already open.
+        session.pop('ilr_access', None)
+        session.setdefault('ilr_browser', secrets.token_hex(16))
+        return public_page(code=code)
+
     @bp.post('/ilr/unlock')
-    def unlock():
+    @bp.post('/ilr/unlock/<code>')
+    def unlock(code=None):
         visitor_limit('ilr-unlock', 30)
         token = request.form.get('token', '')
         if not re.fullmatch(r'[a-f0-9]{32}\.[a-f0-9]{32}\.[a-f0-9]{64}', token):
@@ -414,15 +437,28 @@ def register_ilr(app, db, protected, page, visitor_limit):
         rid, pid, _ = token.split('.')
         review = service.reviews.find_one({'_id': rid, 'access_expires': {'$gt': now()}})
         participant = next((p for p in review['participants'] if p['id']==pid), None) if review else None
-        if not participant or not hmac.compare_digest(token, service.token(review, participant)):
+        if (not participant or (code is not None and code != pid[:12])
+                or not hmac.compare_digest(token, service.token(review, participant))):
             return public_page(error='This questionnaire link is unavailable or has expired.'), 400
-        session['ilr_access'] = {'review': rid, 'participant': pid, 'version': participant['version']}
-        return redirect(url_for('ilr.respond'), 303)
+        grant = service.grants.dumps({'review': rid, 'participant': pid, 'version': participant['version'],
+                                      'browser': session.setdefault('ilr_browser', secrets.token_hex(16))})
+        path = url_for('ilr.respond', pid=pid)
+        result = redirect(path, 303)
+        result.set_cookie('ilr_questionnaire', grant, path=path, secure=True, httponly=True, samesite='Lax')
+        return result
 
-    @bp.route('/ilr/respond', methods=['GET', 'POST'])
-    def respond():
-        review, participant = service.private()
-        if not participant: return public_page()
+    @bp.post('/ilr/respond')
+    @bp.route('/ilr/questionnaire/<pid>', methods=['GET', 'POST'])
+    def respond(pid=None):
+        if pid is None:
+            # Forms open before the switch to scoped paths did not identify
+            # their participant. Never infer one from the last link opened.
+            entries = [value for key, value in request.form.items() if key.startswith('answer_')]
+            return public_page(unsaved=entries,
+                error='These answers have not been saved. Open your original invitation in another tab, check your name and copy your answers across.'), 400
+        review, participant = service.private(pid)
+        if not participant:
+            return public_page(error='Reopen your individual invitation link to continue.'), 400
         response = service.responses.find_one({'_id': participant['id']}) or {'revision': 0, 'answers': {}}
         error = None
         if request.method=='POST':
@@ -449,14 +485,18 @@ def register_ilr(app, db, protected, page, visitor_limit):
                         '$push': {'history': service.event('Response submitted', participant['name'],
                                                            actor={'_id': participant['id'], 'name': participant['name']})}})
                 flash('Your response has been submitted.' if action=='submit' else 'Draft saved. The facilitators cannot see your draft.')
-                return redirect(url_for('ilr.respond'), 303)
+                return redirect(url_for('ilr.respond', pid=pid), 303)
             except ValueError as exc: error = str(exc)
         return public_page(review=review, participant=participant, response=response, error=error), (400 if error else 200)
 
     @bp.post('/ilr/leave')
-    def leave():
+    @bp.post('/ilr/questionnaire/<pid>/leave')
+    def leave(pid=None):
         session.pop('ilr_access', None)
-        return redirect(url_for('ilr.respond'), 303)
+        result = redirect(url_for('ilr.invitation'), 303)
+        if pid:
+            result.delete_cookie('ilr_questionnaire', path=url_for('ilr.respond', pid=pid), secure=True, httponly=True, samesite='Lax')
+        return result
 
     app.register_blueprint(bp)
     return recover_response

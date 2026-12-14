@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urlsplit
 from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import Mock
@@ -48,14 +49,15 @@ def unlock(app, review, participant):
     token = app.extensions['ilr'].token(review, participant)
     result = post(client, '/ilr/unlock', {'token': token}, form='/ilr/respond')
     assert result.status_code==303, result.text
+    client.questionnaire = result.location
     return client
 
 
 def answer(client, review, db, action='submit', body='Participant evidence', revision=None):
-    response = db.ilr_responses.find_one({'review_id':review['_id']})
+    response = db.ilr_responses.find_one({'_id':client.questionnaire.rsplit('/',1)[1]})
     values = {'revision': revision if revision is not None else (response or {}).get('revision',0), 'action': action}
     values.update({'answer_'+q['id']: body for q in review['questions']})
-    return post(client, '/ilr/respond', values)
+    return post(client, client.questionnaire, values)
 
 
 def board(client, db, review, action, **values):
@@ -81,8 +83,48 @@ def test_creation_is_private_idempotent_and_generates_unique_links_without_email
     assert board(creator,db,review,'participants',participants=str(outsider['_id'])).status_code==303
     current=db.ilr_reviews.find_one({'_id':review['_id']})
     links=[app.extensions['ilr'].link(current,p) for p in current['participants']]
-    assert len(set(links))==2 and all('/ilr/respond#' in link for link in links)
+    assert len({urlsplit(link).path for link in links})==2
+    assert len({urlsplit(link).fragment for link in links})==2
     assert db.ilr_mail.count_documents({})==0
+
+
+def test_opening_another_invitation_in_the_same_browser_keeps_each_form_private(setup):
+    app,db,creator,people=setup
+    review,_=create(creator,db,people[0][0])
+    assert board(creator,db,review,'participants',participants=str(people[2][0]['_id'])).status_code==303
+    review=db.ilr_reviews.find_one({'_id':review['_id']})
+    first,second=review['participants']
+    page=get(creator,'/planning/ilr/'+review['_id'])
+    links=[urlsplit(link) for link in re.findall(r'value="([^"]+)" data-ilr-link',page.text)]
+    assert [link.fragment for link in links]==[app.extensions['ilr'].token(review,p) for p in (first,second)]
+    client=app.test_client()
+    paths=[]
+    for link,person in zip(links,[first,second]):
+        landing=get(client,link.path)
+        assert 'data-ilr-unlock' in landing.text and review['title'] not in landing.text
+        target=re.search(r'action="([^"]+)" class="stack" data-ilr-unlock',landing.text)[1]
+        result=post(client,target,{'token':link.fragment},form=link.path)
+        assert result.status_code==303 and link.fragment not in result.location
+        paths.append(result.location)
+        assert person['name'] in get(client,result.location).text
+        assert get(app.test_client(),result.location).status_code==400
+    assert paths[0]!=paths[1]
+    assert post(client,target,{'token':links[0].fragment},form=links[1].path).status_code==400
+    # Older invitations still need the unlock page, including after a successful redemption.
+    assert 'data-ilr-unlock' in get(client,'/ilr/respond').text
+    stale=post(client,'/ilr/respond',{'action':'submit','revision':0,
+        **{'answer_'+q['id']:'Unsaved <notes>' for q in review['questions']}})
+    assert stale.status_code==400 and 'Unsaved &lt;notes&gt;' in stale.text
+    assert db.ilr_responses.count_documents({})==0
+    for path,person,action in zip(paths,[first,second],['draft','submit']):
+        data={'revision':0,'action':action,**{'answer_'+q['id']:person['name']+' evidence' for q in review['questions']}}
+        assert post(client,path,data).location==path
+        assert set(db.ilr_responses.find_one({'_id':person['id']})['answers'].values())=={person['name']+' evidence'}
+    assert second['name']+' evidence' not in get(client,paths[0]).text
+    assert first['name']+' evidence' not in get(client,paths[1]).text
+    assert post(client,paths[0]+'/leave',{},form=paths[0]).status_code==303
+    assert get(client,paths[0]).status_code==400
+    assert second['name']+' evidence' in get(client,paths[1]).text
 
 
 def test_ilr_feature_access_is_explicit_and_cannot_be_bypassed_by_admin_or_facilitator_selection(setup):
@@ -277,7 +319,7 @@ def test_creator_controls_access_and_closed_expired_tampered_links_fail(setup):
     assert post(stranger,'/ilr/unlock',{'token':token[:-1]+('0' if token[-1]!='0' else '1')},form='/ilr/respond').status_code==400
     db.ilr_reviews.update_one({'_id':review['_id']},{'$set':{'access_expires':now()-timedelta(seconds=1)}})
     assert post(stranger,'/ilr/unlock',{'token':token},form='/ilr/respond').status_code==400
-    assert review['title'] not in get(client,'/ilr/respond').text
+    assert review['title'] not in get(client,client.questionnaire).text
     assert get(creator,'/planning/ilr/'+review['_id']).status_code==200
 
 
@@ -292,7 +334,7 @@ def test_invitations_require_preview_confirmation_and_do_not_repeat(setup,monkey
     assert post(creator,path,{**values,'confirm':'yes'}).status_code==303
     assert send.call_count==1
     assert send.call_args.args[2]['email']==people[0][0]['email']
-    assert '/ilr/respond#' in send.call_args.args[3]
+    assert send.call_args.args[3]==app.extensions['ilr'].link(review,review['participants'][0])
     current=db.ilr_reviews.find_one({'_id':review['_id']})
     assert post(creator,path,{**values,'revision':current['revision'],'confirm':'yes'}).status_code==303
     assert send.call_count==1
@@ -311,7 +353,7 @@ def test_csrf_invalid_people_question_limits_and_ajax_conflict(setup):
     assert stale.status_code==409 and 'unsaved' in stale.json['error']
     assert board(creator,db,review,'participants',participants='bad-user').status_code==400
     response_client=unlock(app,review,review['participants'][0])
-    assert response_client.post('/ilr/respond',base_url=BASE,data={'revision':0,'action':'submit'}).status_code==400
+    assert response_client.post(response_client.questionnaire,base_url=BASE,data={'revision':0,'action':'submit'}).status_code==400
 
 
 def test_invitation_payload_is_personal_and_uncertain_delivery_is_not_retried(setup, monkeypatch):
@@ -355,9 +397,9 @@ def test_response_history_is_scoped_and_excludes_unsubmitted_drafts(setup):
 def test_rejected_public_form_preserves_entries_but_never_saves_without_csrf(setup):
     app,db,creator,people=setup;review,_=create(creator,db,people[0][0]);client=unlock(app,review,review['participants'][0])
     data={'revision':0,'action':'submit',**{'answer_'+q['id']:'Keep my unsaved evidence' for q in review['questions']}}
-    result=client.post('/ilr/respond',base_url=BASE,data=data,headers={'Referer':BASE+'/ilr/respond'})
+    result=client.post(client.questionnaire,base_url=BASE,data=data,headers={'Referer':BASE+client.questionnaire})
     assert result.status_code==400 and 'form has been refreshed' in result.text
     assert 'Keep my unsaved evidence' in result.text and db.ilr_responses.count_documents({})==0
     csrf=re.search(r'name="csrf_token" value="([^"]+)"',result.text)[1]
-    assert client.post('/ilr/respond',base_url=BASE,data={**data,'csrf_token':csrf},headers={'Referer':BASE+'/ilr/respond'}).status_code==303
+    assert client.post(client.questionnaire,base_url=BASE,data={**data,'csrf_token':csrf},headers={'Referer':BASE+client.questionnaire}).status_code==303
     assert db.ilr_responses.count_documents({})==1

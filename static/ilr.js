@@ -1,12 +1,19 @@
 (() => {
   const unlock = document.querySelector('[data-ilr-unlock]');
   if (unlock) {
-    const token = location.hash.slice(1);
-    if (/^[a-f0-9]{32}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token)) {
+    function openInvitation() {
+      const token = location.hash.slice(1);
+      if (!token || token === 'content') return;
       history.replaceState(null, '', location.pathname);
+      if (!/^[a-f0-9]{32}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token)) {
+        document.querySelector('[data-ilr-instructions]').textContent = 'This link is incomplete. Open the full link from your invitation.';
+        return;
+      }
       unlock.elements.token.value = token;
       unlock.submit();
     }
+    addEventListener('hashchange', openInvitation);
+    openInvitation();
   }
   document.querySelectorAll('[data-person-picker]').forEach(picker => {
     const input = picker.querySelector('[data-person-search]');
@@ -46,10 +53,19 @@
   }
   document.querySelectorAll('[data-copy-link]').forEach(button => {
     button.hidden = false;
+    button.setAttribute('aria-label', 'Copy link for ' + button.dataset.recipient);
     button.addEventListener('click', async () => {
-      const input = button.parentElement.querySelector('[data-ilr-link]');
-      try {await navigator.clipboard.writeText(input.value); button.textContent = 'Copied';}
-      catch (_) {input.select(); button.textContent = 'Select and copy the link';}
+      const row = button.closest('.ilr-participant');
+      const input = row.querySelector('[data-ilr-link]');
+      const status = row.querySelector('.ilr-copy-status');
+      document.querySelectorAll('.ilr-copy-status').forEach(label => {label.textContent = '';});
+      try {
+        await navigator.clipboard.writeText(input.value);
+        status.textContent = 'Copied link for ' + button.dataset.recipient;
+      } catch (_) {
+        input.focus(); input.select();
+        status.textContent = 'Copy the selected link for ' + button.dataset.recipient;
+      }
     });
   });
   const meeting = document.querySelector('[data-ilr-meeting]');
