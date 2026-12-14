@@ -1,0 +1,10 @@
+<div class="page-heading"><div><h2>Forums</h2><p class="intro">Set the Chair and Deputy for each forum. Meetings capture the leadership in place when they are scheduled.</p></div>{% if can_manage_meetings %}<a href="{{ url_for('meetings.index') }}">Meetings</a>{% endif %}</div>
+<details class="work-card" {% if chosen or error %}open{% endif %}><summary>{{ 'Edit '+chosen.name if chosen else 'Add a forum' }}</summary>
+<form method="post" class="planning-form">{{ csrf() }}{% if chosen %}<input type="hidden" name="id" value="{{ chosen._id }}"><input type="hidden" name="revision" value="{{ chosen.revision }}">{% endif %}
+{{ input('name','Forum name',required=true,value=values.get('name',''),maxlen=150) }}
+{{ person('chair_id','Chair',values.get('chair_id','')) }}{{ person('deputy_id','Deputy',values.get('deputy_id','')) }}
+<label class="check"><input type="checkbox" name="active" value="yes" {% if values.get('active')=='yes' or (request.method!='POST' and (not chosen or chosen.active)) %}checked{% endif %}> Available for new selections</label>
+<div class="form-actions"><button class="primary">{{ 'Save forum' if chosen else 'Create forum' }}</button>{% if chosen %}<a href="{{ url_for('planning.config',section='forum') }}">Cancel</a>{% endif %}</div></form></details>
+<div class="table-wrap"><table class="records-table"><thead><tr><th>Forum</th><th>Chair</th><th>Deputy</th><th>Status</th><th>Manage</th></tr></thead><tbody>
+{% for entry in entries %}<tr><td>{{ entry.name }}</td><td>{{ entry.get('chair_name') or entry.get('chair_email') or 'Not set' }}</td><td>{{ entry.get('deputy_name') or entry.get('deputy_email') or 'Not set' }}</td><td>{{ 'Active' if entry.active else 'Archived' }}</td><td><a href="{{ url_for('planning.config',section='forum',id=entry._id) }}">Edit</a>{% if can_manage_meetings and entry.active %} · <a href="{{ url_for('meetings.create',forum_id=entry._id) }}">Schedule meeting</a>{% endif %}</td></tr>{% else %}<tr><td colspan="5">No forums yet.</td></tr>{% endfor %}
+</tbody></table></div>

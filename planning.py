@@ -35,6 +35,7 @@ from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IM
 from hierarchy import HierarchyError
 from feedback import can_manage as can_manage_feedback, CONVERSIONS, feedback_geography, submitter_name, response_due
 from feedback_forum import ensure_feedback_forum, backfill_feedback_forum
+from meetings import can_manage as can_manage_meetings, leadership as forum_leadership
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
@@ -1082,6 +1083,66 @@ def register_planning(app, db, hierarchy, protected, page):
                       source_ilr_url=destination, error=error,
                       plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1))), (400 if error else 200)
 
+    @bp.route('/planning/meetings/<mid>/create-action', methods=['GET', 'POST'])
+    @editor
+    def meeting_create_action(mid):
+        meetings = app.extensions['meetings']
+        meeting = meetings.get(mid)
+        destination = url_for('meetings.detail', mid=mid, _anchor='meeting-actions')
+        signer = URLSafeSerializer(current_app.secret_key, salt='meeting-action')
+        error = None
+        creation_token = request.form.get('meeting_creation_token', '')
+        if request.method == 'POST':
+            try:
+                identity = signer.loads(creation_token)
+                if (identity['meeting'] != mid or identity['by'] != str(g.user['_id']) or
+                        not re.fullmatch(r'[a-f0-9]{32}', identity['id'])):
+                    abort(400)
+            except (BadSignature, KeyError, TypeError):
+                abort(400)
+            if records.find_one({'_id': identity['id'], 'source_meeting_id': mid, 'kind': 'action'}):
+                return redirect(destination, 303)
+        else:
+            identity = {'id': uuid.uuid4().hex, 'meeting': mid, 'by': str(g.user['_id'])}
+            creation_token = signer.dumps(identity)
+        item = next((item for item in meeting['agenda'] if item['id'] == request.args.get('item_id')), None)
+        if request.args.get('item_id') and not item:
+            abort(404)
+        values = {**(hierarchy.profile(g.user) or {}), 'title': item['title'] if item else '',
+                  'description': item['outcome'] if item else '', 'status': 'Open', 'forum_id': meeting['forum_id']}
+        if request.method == 'POST':
+            values = request.form
+            try:
+                meetings.editable(meeting)
+                value = payload('action', request.form)
+                if value['status'] != 'Open':
+                    raise ValueError('Create the action as Open so its progress can be tracked.')
+                if value['forum_id'] != meeting['forum_id']:
+                    raise ValueError('Keep the meeting forum on its action.')
+                if not any(value.get(key) for key in ('owner_id', 'owner_email', 'external_owner')):
+                    raise ValueError('Assign an owner to this meeting action.')
+                value.update(source_meeting_id=mid, source_meeting_reference=meeting['reference'])
+                if item:
+                    value['source_meeting_agenda_id'] = item['id']
+                note = text(request.form, 'comment', 'Comment')
+                action = references.prepare({'_id': identity['id'], 'kind': 'action', **value,
+                    'revision': 1, 'archived': False, 'created': stamp(), 'updated': stamp(),
+                    'created_by': str(g.user['_id']),
+                    'comments': [{'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}] if note else [],
+                    'history': [event('Created from meeting', after=value, message=note)],
+                    'assignment_events': assignments.events(value, None, g.user)})
+                meeting = meetings.update(meeting, meeting['revision'],
+                    {'pending_actions': meeting.get('pending_actions', []) + [action], 'actions_reviewed': False},
+                    'Meeting action created', action['reference'] + ' · ' + action['title'])
+                meetings.sync_actions(meeting)
+                flash('Action ' + action['reference'] + ' created in the shared Actions tracker.')
+                return redirect(destination, 303)
+            except (ValueError, HierarchyError) as exc:
+                error = str(exc)
+        return render('form', title='Create meeting action', kind='action', record=None, values=values,
+            source_meeting=meeting, meeting_creation_token=creation_token, source_meeting_url=destination,
+            plans=list(records.find({'kind': 'plan', 'archived': False}).sort('title', 1)), error=error), 400 if error else 200
+
     @bp.route('/planning/<kind>/new', methods=['GET', 'POST'])
     @editor
     def create(kind):
@@ -1266,8 +1327,10 @@ def register_planning(app, db, hierarchy, protected, page):
         feedback_links = list(db.feedback_cases.find({'$or':[{'_id':{'$in':list(record.get('feedback_ids',[]))+([record['source_feedback_id']] if record.get('source_feedback_id') else [])}},{'linked_ids':rid}], 'deleted':{'$ne':True}}, {'reference':1})) if can_manage_feedback() else []
         source_ilr = db.ilr_reviews.find_one({'_id': record.get('source_ilr_id'), **app.extensions['ilr'].scope()},
                                            {'reference': 1}) if record.get('source_ilr_id') else None
+        source_meeting = db.meetings.find_one({'_id': record['source_meeting_id'], **app.extensions['meetings'].scope()},
+            {'reference': 1}) if record.get('source_meeting_id') and can_manage_meetings() else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent, linked_feedback=feedback_links,
-                      source_ilr=source_ilr,
+                      source_ilr=source_ilr, source_meeting=source_meeting,
                       source_problem=records.find_one({'_id':record.get('source_problem_id'), 'kind':'opportunity'}) if record.get('source_problem_id') else None,
                       plan_timeline=build_timeline(record, linked, list(periods.find()), today()) if record['kind']=='plan' else None)
 
@@ -1622,6 +1685,11 @@ def register_planning(app, db, hierarchy, protected, page):
                 elif section in LOOKUPS:
                     key = form.get('id')
                     data = {'name': text(form, 'name', 'Name', True, 150), 'kind': section, 'active': form.get('active') == 'yes'}
+                    if section == 'forum':
+                        old = lookups.find_one({'_id': key, 'kind': section}) if key else None
+                        if key and not old:
+                            abort(404)
+                        data.update(forum_leadership(form, assignments, db.users, old))
                     if section == 'link':
                         data['url'] = clean_url(text(form, 'url', 'URL', True, 2000))
                     if key:
@@ -1666,6 +1734,10 @@ def register_planning(app, db, hierarchy, protected, page):
         chosen = None
         if section == 'periods' and request.args.get('id'):
             chosen = periods.find_one({'_id': request.args['id']})
+        if section == 'forum' and request.args.get('id'):
+            chosen = lookups.find_one({'_id': request.args['id'], 'kind': 'forum'})
+            if not chosen:
+                abort(404)
         stats = []
         if section == 'overview':
             for unit in hierarchy.all():
@@ -1675,6 +1747,7 @@ def register_planning(app, db, hierarchy, protected, page):
                         **{k: records.count_documents({'kind': k, 'function_id': unit['_id'], 'archived':False}) for k in KINDS}})
         return render('config', title='Settings', section=section, rule_doc=settings.find_one({'_id':'rag'}), rule_labels=RULE_LABELS,
                       entries=list(lookups.find({'kind':section}).sort('name',1)), chosen=chosen,
+                      values=request.form if request.method == 'POST' else chosen or {},
                       email_templates=list(settings.find({'_id': {'$in':['email-period','email-overdue']}})), stats=stats, error=error), 400 if error else 200
 
     @bp.route('/planning/notifications', methods=['GET', 'POST'])

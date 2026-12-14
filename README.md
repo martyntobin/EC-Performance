@@ -175,3 +175,14 @@ Weather combines regional risk using editable service exposure, default LNE / Ea
 The combined weekly RAG is performance-led. Actual performance is the worse weekly verified T-3 / cancellation component; leading indicators are the other weekly components (including TSDB). Component scoring still requires two consecutive Red days for a Red week. Red actual outcomes always keep the overall week Red. Default combinations: Green outcomes plus Amber leading remain Green; Green plus Red becomes Amber; Amber outcomes plus Red leading remain Amber. Those three escalation choices are editable. Missing outcomes cannot be replaced by readiness, and incomplete evidence cannot produce Green. The VIS header shows one combined weekly rating; the calculation remains explained in its hover and editable scoring rules.
 
 Weather recognises both the original `LNE & EM` heading and `NORTH AND EAST & EAST COAST` (including equivalent AND/&/slash formatting) as the core region. The region boundary also prevents forward Scotland text from swallowing the main-route forecast.
+
+
+### Meeting governance
+
+The Meetings workspace is an owner-only pilot: navigation, meeting records, updates, source links and report exports all enforce the same account boundary. Forum Chair and Deputy assignments are metadata and do not grant access during the pilot. Existing forums gain optional chair/deputy email assignments without changing earlier meeting leadership snapshots.
+
+Meetings capture UK dates and times, agendas and item-level discussion/outcomes, key topics, decisions, attendees, apologies and quoracy. Minutes move from Scheduled to Held to Confirmed; reopening requires a reason, confirmed versions are retained, and updates use revision checks and change history. Scheduling retries do not duplicate meetings.
+
+Meeting actions use the existing shared Actions tracker, with owners, due dates, forum linkage and completion comments. Private minutes are not copied into shared records. Action creation has a recoverable, idempotent source link and does not send emails. Linked agenda items cannot be removed.
+
+Period reporting selects meetings by their UK meeting date using the railway period calendar, includes current carried-forward deliverables and counts completions by completion date. The Excel export contains meeting outcomes, actions, governance totals and full agenda discussions. Current action status is explicitly distinguished from the meeting period; confirmed minutes retain their original action snapshot.

@@ -65,7 +65,7 @@ def _format_record_history(record, db):
         created = event.get('action','').startswith('Created')
         changes=[]
         for key in keys:
-            if key == 'source_feedback_id': continue
+            if key in ('source_feedback_id', 'source_meeting_id', 'source_meeting_reference', 'source_meeting_agenda_id'): continue
             old,new=before.get(key),after.get(key)
             if old==new or (old in EMPTY and new in EMPTY): continue
             if key in ('headcodes','headcode_operator_id') and 'headcode_services' in keys: continue

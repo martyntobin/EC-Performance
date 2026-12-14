@@ -7,6 +7,7 @@ from record_references import RecordReferences
 
 
 LABELS = {
+    '/planning/meetings': 'Meetings', '/planning/meetings/report': 'Meeting period report',
     '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Users and access', '/planning/settings/people': 'Users and access', '/review': 'Users and access',
     '/planning/ilr': 'Incident Learning Reviews',
     '/workspace': 'Overview', '/planning': 'Overview',
@@ -36,7 +37,7 @@ def local_path(value, depth=0):
         if not path.startswith('/') or path.startswith('//'):
             return None
         allowed = path in LABELS or path in ['/planning/' + kind for kind in KINDS]
-        allowed = allowed or bool(re.fullmatch(r'/planning/(?:feedback|ilr)/[a-f0-9]{32}', path))
+        allowed = allowed or bool(re.fullmatch(r'/planning/(?:feedback|ilr|meetings)/[a-f0-9]{32}', path))
         allowed = allowed or bool(re.fullmatch(r'/planning/(?:record|reports)/[A-Za-z0-9_-]{1,200}', path))
         if not allowed:
             return None
@@ -86,6 +87,10 @@ def describe(path):
     kind = parts.path.removeprefix('/planning/')
     if kind in KINDS:
         return 'My '+KINDS[kind].lower() if kind in ('plan','risk','action') and args.get('view') != 'all' else KINDS[kind]
+    if parts.path.startswith('/planning/meetings/'):
+        service = current_app.extensions['meetings']
+        meeting = service.rows.find_one({'_id': parts.path.rsplit('/', 1)[-1], **service.scope()}, {'reference': 1})
+        return meeting.get('reference') if meeting else None
     if parts.path.startswith('/planning/ilr/'):
         service = current_app.extensions['ilr']
         review = service.reviews.find_one({'_id': parts.path.rsplit('/',1)[-1], **service.scope()}, {'reference':1})
@@ -118,7 +123,10 @@ def navigation_context(view, values):
         title = ('Edit milestone' if values.get('milestone') else 'Add milestone') + ' · ' + subject.get('reference', '')
     contextual = contextual or (view=='feedback' and values.get('feedback_screen')=='detail')
     contextual = contextual or (view=='ilr' and values.get('ilr_screen')=='detail')
+    contextual = contextual or (view=='meetings' and values.get('meeting_screen') in ('detail', 'create'))
     source = source_path() if contextual else None
+    if view == 'meetings' and contextual and not source:
+        source = url_for('meetings.index')
     if not source and record:
         parent = record.get('plan_id')
         source = url_for('planning.detail', rid=parent) if parent else url_for(

@@ -74,6 +74,7 @@ def matches(encoded, password):
 def create_app(config=None, database=None):
     from feedback import register_feedback, is_public_host, PUBLIC_ENDPOINTS
     from ilr import register_ilr, PUBLIC_ENDPOINTS as ILR_PUBLIC_ENDPOINTS
+    from meetings import register_meetings
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=os.environ.get("SECRET_KEY"),
@@ -117,6 +118,9 @@ def create_app(config=None, database=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
     @app.before_request
     def feedback_upload_limits():
+        if request.method == 'POST' and request.endpoint in ('meetings.create', 'meetings.detail'):
+            request.max_content_length = 384 * 1024
+            request.max_form_memory_size = 384 * 1024
         if request.method == 'POST' and request.endpoint == 'golden_rules.save_state':
             from golden_rules_store import MAX_REQUEST
             request.max_content_length = MAX_REQUEST
@@ -723,6 +727,7 @@ def create_app(config=None, database=None):
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     recover_ilr_submission = register_ilr(app, database, protected, page, visitor_limit)
+    register_meetings(app, database, protected, page)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     register_security_history(app, database, protected, page)
