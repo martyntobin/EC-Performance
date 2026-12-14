@@ -1,0 +1,10 @@
+import{readFileSync,existsSync,mkdirSync,writeFileSync}from'node:fs';
+import{createHash}from'node:crypto';
+import{gzipSync,gunzipSync}from'node:zlib';
+const path='dist/ocr/lang/eng.traineddata.gz',expected='7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2';
+const valid=data=>createHash('sha256').update(data).digest('hex')===expected;
+if(existsSync(path)&&valid(gunzipSync(readFileSync(path))))process.exit(0);
+const response=await fetch('https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata');
+if(!response.ok)throw Error('English OCR data download failed: '+response.status);
+const data=Buffer.from(await response.arrayBuffer());if(!valid(data))throw Error('English OCR data checksum mismatch');
+mkdirSync('dist/ocr/lang',{recursive:true});writeFileSync(path,gzipSync(data,{level:9}));

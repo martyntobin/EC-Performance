@@ -4,3 +4,15 @@
 __pycache__/
 .pytest_cache/
 *.pyc
+
+node_modules/
+golden_rules_frontend/dist/brand/*.png
+golden_rules_frontend/dist/ocr/core/
+golden_rules_frontend/dist/ocr/worker*
+golden_rules_frontend/dist/ocr/LICENSE.md
+golden_rules_frontend/dist/ocr/lang/*.gz
+golden_rules_frontend/dist/mail-reader.js*
+golden_rules_frontend/dist/pdf-reader.js*
+golden_rules_frontend/dist/pdf.worker.min.mjs
+golden_rules_frontend/dist/snapshot-reader.js*
+golden_rules_frontend/dist/pdfjs-LICENSE.txt

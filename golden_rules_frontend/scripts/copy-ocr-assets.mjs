@@ -1,0 +1,4 @@
+import{mkdirSync,copyFileSync,readdirSync,existsSync}from'node:fs';
+const root='dist/ocr';mkdirSync(root+'/core',{recursive:true});mkdirSync(root+'/lang',{recursive:true});copyFileSync('node_modules/tesseract.js/dist/worker.min.js',root+'/worker.min.js');copyFileSync('node_modules/tesseract.js/LICENSE.md',root+'/LICENSE.md');copyFileSync('node_modules/tesseract.js/dist/worker.min.js.LICENSE.txt',root+'/worker.min.js.LICENSE.txt');
+for(const file of readdirSync('node_modules/tesseract.js-core'))if(/\.wasm\.js$/.test(file))copyFileSync('node_modules/tesseract.js-core/'+file,root+'/core/'+file);
+copyFileSync('node_modules/tesseract.js-core/LICENSE',root+'/core/LICENSE');if(!existsSync(root+'/lang/eng.traineddata.gz'))throw Error('The committed English OCR data is missing. Restore dist/ocr/lang/eng.traineddata.gz.');

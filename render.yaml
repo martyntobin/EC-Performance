@@ -4,7 +4,7 @@ services:
     runtime: python
     region: frankfurt
     plan: 0.5c-512mb
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements.txt && npm ci --prefix golden_rules_frontend && npm run build --prefix golden_rules_frontend
     startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 3 'app:create_app()'
     healthCheckPath: /health
     envVars:

@@ -1,0 +1,1 @@
+English language data from the installed tesseract-ocr-eng package (tessdata 4.1.0). Original source: https://github.com/tesseract-ocr/tessdata_fast . Apache License 2.0; copyright the Tesseract contributors.

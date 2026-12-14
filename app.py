@@ -32,6 +32,7 @@ from assignments import Assignments
 from account_mail import send_account_link
 from security_history import register_security_history
 from navigation import register_navigation, navigation_context
+from golden_rules import register_golden_rules, is_golden_rules_host, golden_rules_headers
 
 ORGS = ("LNER", "Network Rail", "Other organisation")
 PASSWORDS = PasswordHasher()
@@ -184,7 +185,7 @@ def create_app(config=None, database=None):
         )
         if app.config["SESSION_COOKIE_SECURE"]:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
-        return response
+        return golden_rules_headers(response)
 
     def throttle(action, subject, maximum, window=900):
         current = now()
@@ -456,6 +457,8 @@ def create_app(config=None, database=None):
     @app.get("/workspace")
     @protected
     def workspace():
+        if is_golden_rules_host():
+            return redirect(url_for('golden_rules.frontend'))
         if not hierarchy.profile(g.user) and g.user.get('role') != 'admin':
             return redirect(url_for('profile'))
         app.extensions["planning"]["reconcile"]()
@@ -713,6 +716,7 @@ def create_app(config=None, database=None):
         app.register_error_handler(code, handler)
     from user_management import UserManagement
     app.extensions['user_management'] = UserManagement(database, hierarchy, page)
+    register_golden_rules(app, protected)
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     recover_ilr_submission = register_ilr(app, database, protected, page, visitor_limit)
