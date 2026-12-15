@@ -7,7 +7,7 @@ from record_references import RecordReferences
 
 
 LABELS = {
-    '/planning/meetings': 'Meetings', '/planning/meetings/report': 'Meeting period report',
+    '/planning/meetings': 'Meetings', '/planning/meetings/report': 'Meeting period report', '/planning/meetings/diary': 'Meeting diary',
     '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Users and access', '/planning/settings/people': 'Users and access', '/review': 'Users and access',
     '/planning/ilr': 'Incident Learning Reviews',
     '/workspace': 'Overview', '/planning': 'Overview',
@@ -16,7 +16,7 @@ LABELS = {
     '/planning/import-review': 'Import review', '/settings': 'Settings',
 }
 KINDS = {'plan': 'Plans', 'risk': 'Risks', 'action': 'Actions', 'opportunity': 'Problem statements'}
-QUERY_KEYS = {'q', 'view', 'mine', 'map', 'page', 'archived', 'outstanding', 'org_id', 'function_id',
+QUERY_KEYS = {'q', 'view', 'mine', 'map', 'page', 'year', 'period', 'archived', 'outstanding', 'org_id', 'function_id',
               'types', 'types_set', 'headcode', 'headcode_operator', 'subfunction_id', 'system_model_id', 'wsm_area', 'ldg_area', 'status', 'plan_id',
               'area', 'type', 'model', 'rag', 'period_id', 'section', 'system', 'date_from', 'date_to', 'forum_id', 'owner'}
 

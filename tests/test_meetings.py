@@ -74,7 +74,7 @@ def test_meetings_are_owner_only_even_for_chairs_other_administrators_and_direct
     db.users.update_one({'_id': user['_id']}, {'$set': {'role': 'admin'}})
     db.planning_lookups.update_one({'_id': row['forum_id']}, {'$set': {'chair_id': str(user['_id']), 'chair_email': user['email']}})
     assert '>Meetings</a>' not in get(member, '/workspace').text
-    for path in ('/planning/meetings', '/planning/meetings/new', '/planning/meetings/report',
+    for path in ('/planning/meetings', '/planning/meetings/new', '/planning/meetings/report', '/planning/meetings/diary',
             '/planning/meetings/report.xlsx', '/planning/meetings/' + row['_id'],
             '/planning/meetings/' + row['_id'] + '/create-action'):
         assert get(member, path).status_code == 403, path
@@ -477,3 +477,138 @@ def test_date_only_scheduling_retains_checkbox_people_and_rejects_wrong_forum_ro
     assert response.status_code == 303, response.text
     row = db.meetings.find_one({})
     assert row['attendees'] == ['Fixture guest'] and row['period_id'] == period['_id']
+
+
+def batch_form(client, selected, **values):
+    return {'creation_token': hidden(get(client, '/planning/meetings/new'), 'creation_token'),
+        'forum_id': selected['_id'], 'meeting_date': '2026-12-16', 'chair_contact': ADMIN,
+        'agenda': 'Review previous actions\nResource cover', 'additional_date': ['2027-01-16', '2027-04-02'],
+        'additional_period_id': ['', ''], **values}
+
+
+def test_multiple_dates_make_independent_records_with_their_own_review_periods_and_safe_retries(env):
+    app, db = env
+    client = owner(app)
+    selected = forum(client, db)
+    person = roster_person('Fixture delegate')
+    review = db.planning_periods.find_one({'start': {'$lte': '2026-12-01'}, 'end': {'$gte': '2026-12-01'}})
+    data = batch_form(client, selected, period_id=review['_id'], summary='First meeting only', decisions='First decision',
+        **checkbox_attendance([person], [person['id']], fid=selected['_id']))
+    response = post(client, '/planning/meetings/new', data)
+    assert response.status_code == 303, response.text
+    assert 'view=scheduled' in response.location
+    rows = list(db.meetings.find().sort('meeting_date', 1))
+    assert [r['meeting_date'] for r in rows] == ['2026-12-16', '2027-01-16', '2027-04-02']
+    assert len({r['_id'] for r in rows}) == 3 and len({r['reference'] for r in rows}) == 3
+    assert rows[0]['period_id'] == review['_id']
+    for row in rows[1:]:
+        assert row['period_id'] == db.planning_periods.find_one({'start': {'$lte': row['meeting_date']}, 'end': {'$gte': row['meeting_date']}})['_id']
+        assert row['attendance_roster'] == rows[0]['attendance_roster']
+        assert row['attendees'] == [] and row['apologies'] == []
+        assert row['summary'] == '' and row['decisions'] == ''
+    assert rows[0]['attendees'] == ['Fixture delegate'] and rows[0]['summary'] == 'First meeting only'
+    assert all(r['chair_email'] == ADMIN and r['status'] == 'Scheduled' for r in rows)
+    assert len({item['id'] for row in rows for item in row['agenda']}) == 6
+    assert post(client, '/planning/meetings/new', data).status_code == 303
+    assert db.meetings.count_documents({}) == 3
+    assert post(client, '/planning/meetings/new', {**data, 'additional_date': ['2027-01-17', '2027-04-02']}).status_code == 409
+    assert db.meetings.count_documents({}) == 3
+    assert db.planning_records.count_documents({'source_meeting_id': {'$exists': True}}) == 0
+    first = rows[0]
+    response, _ = change(client, db, first, operation='agenda', item_id=first['agenda'][0]['id'], title='Changed only here')
+    assert response.status_code == 303
+    assert db.meetings.find_one({'_id': rows[1]['_id']})['agenda'][0]['title'] == 'Review previous actions'
+
+
+@pytest.mark.parametrize('updates', [
+    {'additional_date': ['2026-12-16'], 'additional_period_id': ['']},
+    {'additional_date': ['2027-02-30'], 'additional_period_id': ['']},
+    {'additional_date': [''], 'additional_period_id': ['']},
+    {'additional_period_id': ['unknown', '']},
+    {'additional_period_id': ['']},
+    {'additional_date': ['2027-01-01'] * 24, 'additional_period_id': [''] * 24},
+])
+def test_multiple_dates_validate_every_date_before_creating_any_meeting(env, updates):
+    app, db = env
+    client = owner(app)
+    selected = forum(client, db)
+    response = post(client, '/planning/meetings/new', batch_form(client, selected, **updates))
+    assert response.status_code == 400
+    assert db.meetings.count_documents({}) == 0
+
+
+def test_interrupted_multiple_date_save_recovers_without_duplicates_or_overwrites(env, monkeypatch):
+    app, db = env
+    client = owner(app)
+    selected = forum(client, db)
+    data = batch_form(client, selected)
+    service = app.extensions['meetings']
+    original = service.persist_creation
+    calls = 0
+    def interrupted(mid, values):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError('fixture interruption')
+        return original(mid, values)
+    monkeypatch.setattr(service, 'persist_creation', interrupted)
+    with pytest.raises(RuntimeError):
+        post(client, '/planning/meetings/new', data)
+    assert db.meetings.count_documents({}) == 1
+    first = db.meetings.find_one({})
+    db.meetings.update_one({'_id': first['_id']}, {'$set': {'summary': 'Already edited after interruption'}})
+    monkeypatch.setattr(service, 'persist_creation', original)
+    assert post(client, '/planning/meetings/new', data).status_code == 303
+    assert db.meetings.count_documents({}) == 3
+    assert db.meetings.find_one({'_id': first['_id']})['summary'] == 'Already edited after interruption'
+
+
+def test_diary_mine_matches_roles_and_attendance_while_show_all_keeps_owner_scope(env, monkeypatch):
+    app, db = env
+    monkeypatch.setattr('meetings.now', lambda: datetime(2026, 12, 15, 12, tzinfo=timezone.utc))
+    client = owner(app)
+    selected = forum(client, db)
+    chair, _ = schedule(client, db, selected, title='Chair diary fixture', meeting_date='2026-12-16')
+    other, _ = schedule(client, db, selected, title='Other diary fixture', meeting_date='2026-12-16', chair_contact='other@example.com',
+        **checkbox_attendance([roster_person('Other', 'other@example.com')], fid=selected['_id']))
+    invited, _ = schedule(client, db, selected, title='Invited diary fixture', meeting_date='2026-12-16', chair_contact='other@example.com',
+        **checkbox_attendance([roster_person('Reviewer', ADMIN)], fid=selected['_id']))
+    legacy, _ = schedule(client, db, selected, title='Legacy diary fixture', meeting_date='2026-12-16', chair_contact='other@example.com',
+        **checkbox_attendance([], fid=selected['_id']))
+    db.meetings.update_one({'_id': legacy['_id']}, {'$set': {'attendees': ['Reviewer']}, '$unset': {'attendance_roster': ''}})
+    boundary, _ = schedule(client, db, selected, title='January in same rail period', meeting_date='2027-01-02')
+    following, _ = schedule(client, db, selected, title='Following period diary fixture', meeting_date='2027-01-16')
+    db.meetings.insert_one({**chair, '_id': uuid.uuid4().hex, 'reference': 'FOREIGN',
+        'title': 'Private other owner meeting', 'created_by': 'another-owner'})
+    period = db.planning_periods.find_one({'start': {'$lte': '2026-12-16'}, 'end': {'$gte': '2026-12-16'}})
+    path = f"/planning/meetings/diary?year={period['year']}&period={period['number']}"
+    # Diary dates follow the rail calendar even when a meeting reviews an earlier period.
+    db.meetings.update_one({'_id': invited['_id']}, {'$set': {'period_id': '2027-P09'}})
+    mine = get(client, path)
+    assert mine.status_code == 200
+    for row in (chair, invited, legacy, boundary):
+        assert row['title'] in mine.text
+    assert other['title'] not in mine.text
+    assert following['title'] not in mine.text and 'Private other owner meeting' not in mine.text
+    assert 'Rail year' in mine.text and 'Rail period' in mine.text
+    assert 'name="month"' not in mine.text and 'Previous month' not in mine.text
+    all_meetings = get(client, path + '&view=all')
+    assert other['title'] in all_meetings.text and 'Private other owner meeting' not in all_meetings.text
+    next_period = db.planning_periods.find_one({'start': {'$lte': following['meeting_date']}, 'end': {'$gte': following['meeting_date']}})
+    assert f"period={next_period['number']}" in all_meetings.text and 'view=all' in all_meetings.text
+    next_page = get(client, f"/planning/meetings/diary?year={next_period['year']}&period={next_period['number']}&view=all")
+    assert following['title'] in next_page.text and chair['title'] not in next_page.text
+    deputy_forum = forum(client, db, name='Deputy fixture forum', chair_contact='other@example.com', deputy_contact=ADMIN)
+    deputy, _ = schedule(client, db, deputy_forum, title='Deputy diary fixture', meeting_date='2026-12-16')
+    assert deputy['title'] in get(client, path).text
+    rollover = get(client, '/planning/meetings/diary?year=2027&period=13&view=all')
+    assert rollover.status_code == 200 and 'year=2028' in rollover.text and 'period=1' in rollover.text
+    from navigation import local_path
+    with app.test_request_context(base_url=BASE):
+        assert local_path(path + '&view=all') == path + '&view=all'
+
+
+@pytest.mark.parametrize('query', ['year=unknown', 'year=2050', 'period=0', 'period=14', 'period=invalid', 'view=unknown'])
+def test_diary_rejects_invalid_rail_years_periods_and_scopes(env, query):
+    app, _ = env
+    assert get(owner(app), '/planning/meetings/diary?' + query).status_code == 400

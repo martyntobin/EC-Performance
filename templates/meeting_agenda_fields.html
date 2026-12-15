@@ -1,5 +1,5 @@
-<label class="field"><span>Agenda item</span><input name="title" required maxlength="200" value="{{ item_values.get('title','') }}"></label>
-<label class="field"><span>Presenter / lead</span><input name="presenter" maxlength="150" value="{{ item_values.get('presenter','') }}"></label>
-<label class="field"><span>Discussion summary</span><textarea name="discussion" rows="4" maxlength="5000">{{ item_values.get('discussion','') }}</textarea></label>
-<label class="field"><span>Outcome / decision</span><textarea name="outcome" rows="3" maxlength="3000">{{ item_values.get('outcome','') }}</textarea></label>
+<div class="meeting-two-fields"><label class="field"><span>Agenda item</span><input name="title" required maxlength="200" value="{{ item_values.get('title','') }}"></label>
+<label class="field"><span>Presenter / lead</span><input name="presenter" maxlength="150" value="{{ item_values.get('presenter','') }}"></label></div>
+<label class="field"><span>Discussion summary</span><textarea name="discussion" rows="3" maxlength="5000">{{ item_values.get('discussion','') }}</textarea></label>
+<label class="field"><span>Outcome / decision</span><textarea name="outcome" rows="2" maxlength="3000">{{ item_values.get('outcome','') }}</textarea></label>
 <label class="check"><input type="checkbox" name="key_topic" value="yes" {% if item_values.get('key_topic') %}checked{% endif %}> Key topic for period reporting</label>

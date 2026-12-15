@@ -7,6 +7,54 @@ document.querySelectorAll('[data-meeting-schedule]').forEach(form => {
   });
 });
 
+document.querySelectorAll('[data-meeting-dates]').forEach(board => {
+  const form = board.closest('form');
+  const list = board.querySelector('[data-additional-date-list]');
+  const add = board.querySelector('[data-add-meeting-date]');
+  const submit = form.querySelector('[data-schedule-meetings]');
+  const rows = () => [...list.querySelectorAll('[data-additional-date-row]')];
+  const validate = () => {
+    const seen = new Set();
+    [form.elements.meeting_date, ...rows().map(row => row.querySelector('[name=additional_date]'))].forEach(input => {
+      input.setCustomValidity(input.value && seen.has(input.value) ? 'Use each meeting date once.' : '');
+      if (input.value) seen.add(input.value);
+    });
+    const count = rows().length + 1;
+    submit.textContent = count === 1 ? 'Schedule meeting' : 'Schedule ' + count + ' meetings';
+    add.disabled = count >= 24;
+  };
+  rows().forEach(row => { const period = row.querySelector('select'); if (period.value) period.dataset.manual = 'true'; });
+  add.addEventListener('click', () => {
+    if (rows().length >= 23) return;
+    const row = board.querySelector('[data-meeting-date-template]').content.firstElementChild.cloneNode(true);
+    list.append(row);
+    validate();
+    row.querySelector('input').focus();
+  });
+  board.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-meeting-date]');
+    if (remove) { remove.closest('[data-additional-date-row]').remove(); validate(); }
+  });
+  board.addEventListener('change', event => {
+    const row = event.target.closest('[data-additional-date-row]');
+    if (!row) return;
+    const period = row.querySelector('select');
+    if (event.target === period) period.dataset.manual = 'true';
+    else if (!period.dataset.manual) {
+      period.value = [...period.options].find(option => option.dataset.start <= event.target.value && option.dataset.end >= event.target.value)?.value || '';
+    }
+    validate();
+  });
+  form.addEventListener('input', event => {
+    if (event.target.name === 'additional_date') {
+      const period = event.target.closest('[data-additional-date-row]').querySelector('select');
+      if (!period.dataset.manual) period.value = [...period.options].find(option => option.dataset.start <= event.target.value && option.dataset.end >= event.target.value)?.value || '';
+    }
+    if (['meeting_date', 'additional_date'].includes(event.target.name)) validate();
+  });
+  validate();
+});
+
 document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
   const form = board.closest('form');
   const list = board.querySelector('[data-attendance-list]');
@@ -72,5 +120,22 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
     input.value = '';
     error.hidden = true;
     emptyState();
+  });
+});
+
+// Railway calendars can have a different set of periods in each configured year.
+document.querySelectorAll('[data-diary-period-picker]').forEach(form => {
+  const calendar = JSON.parse(form.querySelector('[data-diary-period-options]').textContent);
+  form.elements.year.addEventListener('change', () => {
+    const period = form.elements.period;
+    const previous = period.value;
+    const choices = calendar.filter(p => String(p.year) === form.elements.year.value).sort((a,b) => a.number-b.number);
+    period.replaceChildren(...choices.map(choice => {
+      const option = document.createElement('option');
+      option.value = String(choice.number);
+      option.textContent = 'P' + String(choice.number).padStart(2,'0');
+      return option;
+    }));
+    if (choices.some(choice => String(choice.number) === previous)) period.value = previous;
   });
 });

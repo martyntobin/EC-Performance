@@ -4,7 +4,7 @@ import io
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from zoneinfo import ZoneInfo
 
@@ -245,8 +245,7 @@ class Meetings:
                 'attendee_ids': [p['id'] for p in roster if p['id'] in attended],
                 'apology_ids': [p['id'] for p in roster if p['id'] in apologies]}
 
-    def create(self, form):
-        mid = self.identity(form.get('creation_token', ''))
+    def creation_values(self, form, mid):
         values = self.scheduling(form)
         titles = lines(text(form, 'agenda', 'Agenda', 6000), 'Agenda', 40, 200)
         values['agenda'] = [{'id': uuid.uuid5(uuid.NAMESPACE_URL, mid + '/' + str(i)).hex,
@@ -254,7 +253,14 @@ class Meetings:
             for i, title in enumerate(titles)]
         values.update(self.attendance(form, fid=values['forum_id']),
             summary=text(form, 'summary', 'Summary of meeting', 8000), decisions=text(form, 'decisions', 'Decisions made', 6000))
-        signature = hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+        return values
+
+    @staticmethod
+    def creation_signature(values):
+        return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+    def persist_creation(self, mid, values):
+        signature = self.creation_signature(values)
         existing = self.rows.find_one({'_id': mid, **self.scope()})
         if existing:
             if existing['creation_signature'] != signature:
@@ -275,6 +281,43 @@ class Meetings:
                 abort(409)
             return saved
         return row
+
+    def create(self, form):
+        mid = self.identity(form.get('creation_token', ''))
+        return self.persist_creation(mid, self.creation_values(form, mid))
+
+    def create_many(self, form):
+        dates, periods = form.getlist('additional_date'), form.getlist('additional_period_id')
+        if len(dates) != len(periods) or len(dates) > 23:
+            raise ValueError('Add up to 24 meeting dates, each with its review period.')
+        if not dates:
+            return [self.create(form)]
+        days = [form.get('meeting_date', '').strip()] + [day.strip() for day in dates]
+        if len(set(days)) != len(days):
+            raise ValueError('Use each meeting date once. Remove any duplicate dates.')
+        root = self.identity(form.get('creation_token', ''))
+        plans = []
+        for index, day in enumerate(days):
+            data = form.copy()
+            data['meeting_date'] = day
+            if index:
+                pid = periods[index - 1]
+                period = self.db.planning_periods.find_one({'start': {'$lte': day}, 'end': {'$gte': day}}) if not pid else None
+                data['period_id'] = pid or (period or {}).get('_id', '')
+            mid = root if not index else uuid.uuid5(uuid.NAMESPACE_URL, root + '/meeting/' + day).hex
+            values = self.creation_values(data, mid)
+            if index:
+                # Copy the preparation, never the first meeting's minutes or attendance ticks.
+                values.update(attendees=[], apologies=[], attendee_ids=[], apology_ids=[], summary='', decisions='')
+            plans.append((mid, values))
+        signature = self.creation_signature(plans)
+        for mid, values in plans:
+            values.update(creation_batch_id=root, creation_batch_signature=signature, creation_batch_size=len(plans))
+            existing = self.rows.find_one({'_id': mid, **self.scope()})
+            if existing and existing['creation_signature'] != self.creation_signature(values):
+                abort(409)
+        # Validate the whole request first. Stable identities recover an interrupted save on retry.
+        return [self.persist_creation(mid, values) for mid, values in plans]
 
     def sync_actions(self, row):
         for action in row.get('pending_actions', []):
@@ -477,12 +520,69 @@ def register_meetings(app, db, protected, page):
             'meeting_date': today, 'period_id': period.get('_id', ''), 'chair_contact': selected.get('chair_email', '')}
         if request.method == 'POST':
             try:
-                row = service.create(request.form)
+                rows = service.create_many(request.form)
+                if len(rows) > 1:
+                    flash(f'{len(rows)} meetings scheduled. Each has its own minutes and actions.')
+                    upcoming = any(row['meeting_date'] >= today for row in rows)
+                    return redirect(url_for('meetings.index', view='scheduled' if upcoming else 'past', forum_id=rows[0]['forum_id']), 303)
+                row = rows[0]
                 flash('Meeting scheduled.')
                 return redirect(url_for('meetings.detail', mid=row['_id']), 303)
             except ValueError as exc:
                 error = str(exc)
-        return render('create', title='Schedule meeting', values=values, creation_token=token, error=error), 400 if error else 200
+        dates, pids = request.form.getlist('additional_date'), request.form.getlist('additional_period_id')
+        extra_dates = [{'date': day, 'period_id': pids[index] if index < len(pids) else ''} for index, day in enumerate(dates[:23])]
+        return render('create', title='Schedule meeting', values=values, creation_token=token, error=error,
+            extra_dates=extra_dates), 400 if error else 200
+
+    @bp.get('/planning/meetings/diary')
+    @private
+    def diary():
+        today = now().astimezone(UK).date()
+        current = db.planning_periods.find_one({'start': {'$lte': today.isoformat()}, 'end': {'$gte': today.isoformat()}})
+        available = list(db.planning_periods.find().sort('start', 1))
+        if not available:
+            abort(400)
+        current = current or available[-1]
+        view = request.args.get('view', 'mine')
+        try:
+            year = int(request.args.get('year', current['year']))
+            choices = [p for p in available if p['year'] == year]
+            default_number = current['number'] if year == current['year'] else (choices[0]['number'] if choices else 1)
+            number = int(request.args.get('period', default_number))
+        except (ValueError, TypeError):
+            abort(400)
+        selected = next((p for p in choices if p['number'] == number), None)
+        if view not in ('mine', 'all') or not selected:
+            abort(400)
+        try:
+            first, last = date.fromisoformat(selected['start']), date.fromisoformat(selected['end'])
+        except ValueError:
+            abort(400)
+        criteria = {**service.scope(), 'meeting_date': {'$gte': selected['start'], '$lte': selected['end']}}
+        if view == 'mine':
+            uid, email = str(g.user['_id']), g.user['email']
+            named = {'$regex': '^' + re.escape(g.user['name']) + '$', '$options': 'i'}
+            criteria['$or'] = [{key: email} for key in ('chair_email', 'deputy_email', 'attendance_roster.email')]
+            criteria['$or'] += [{key: uid} for key in ('chair_id', 'deputy_id')]
+            criteria['$or'] += [{'attendance_roster': {'$elemMatch': {'email': {'$in': ['', None]}, 'name': named}}},
+                {'attendees': named}, {'apologies': named}]
+        rows = list(service.rows.find(criteria).sort([('meeting_date', 1), ('starts_at', 1), ('reference', 1)]))
+        days = {}
+        for row in rows:
+            days.setdefault(row['meeting_date'], []).append(row)
+        grid_start = first - timedelta(days=first.weekday())
+        grid_end = last + timedelta(days=6-last.weekday())
+        cells = [{'date': day.isoformat(), 'day': day.day, 'month': day.strftime('%b'), 'label': day.strftime('%A %d %B %Y'),
+            'outside': not first <= day <= last, 'today': day == today, 'meetings': days.get(day.isoformat(), [])}
+            for day in (grid_start + timedelta(days=i) for i in range((grid_end-grid_start).days+1))]
+        weeks = [cells[i:i+7] for i in range(0, len(cells), 7)]
+        index = next(i for i, p in enumerate(available) if p['_id'] == selected['_id'])
+        return render('diary', title='Meeting diary', meeting_tab='diary', diary_view=view, diary_period=selected,
+            weeks=weeks, meetings=rows, diary_years=sorted({p['year'] for p in available}), diary_period_options=choices,
+            diary_calendar=[{'year': p['year'], 'number': p['number']} for p in available],
+            previous_period=available[index-1] if index else None, next_period=available[index+1] if index+1<len(available) else None,
+            current_period=current, date_range=first.strftime('%d %b %Y') + ' – ' + last.strftime('%d %b %Y'))
 
     @bp.route('/planning/meetings/<mid>', methods=['GET', 'POST'])
     @private

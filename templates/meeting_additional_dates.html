@@ -1,0 +1,12 @@
+<section class="meeting-additional-dates" data-meeting-dates>
+  <div data-additional-date-list>{% for extra in extra_dates %}
+    <div class="meeting-extra-date" data-additional-date-row>
+      <label class="field"><span>Additional meeting date</span><input type="date" name="additional_date" required value="{{ extra.date }}"></label>
+      <label class="field"><span>Review period</span><select name="additional_period_id" required><option value="">Select review period</option>{% for period in periods %}<option value="{{ period._id }}" data-start="{{ period.start }}" data-end="{{ period.end }}" {% if period._id==extra.period_id %}selected{% endif %}>{{ period.name }}</option>{% endfor %}</select></label>
+      <button type="button" class="meeting-person-remove" data-remove-meeting-date>Remove date</button>
+    </div>
+  {% endfor %}</div>
+  <button class="secondary" type="button" data-add-meeting-date>+ Add another date</button>
+  <p class="muted">Reuse the forum, chair, attendee list and agenda. Each date has its own review period, minutes and actions.</p>
+  <template data-meeting-date-template><div class="meeting-extra-date" data-additional-date-row><label class="field"><span>Additional meeting date</span><input type="date" name="additional_date" required></label><label class="field"><span>Review period</span><select name="additional_period_id" required><option value="">Select review period</option>{% for period in periods %}<option value="{{ period._id }}" data-start="{{ period.start }}" data-end="{{ period.end }}">{{ period.name }}</option>{% endfor %}</select></label><button type="button" class="meeting-person-remove" data-remove-meeting-date>Remove date</button></div></template>
+</section>
