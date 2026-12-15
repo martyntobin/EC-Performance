@@ -1,8 +1,9 @@
 /* Local reference data; only background image tiles leave the portal. */
-(() => {
+function initialiseRailMaps(root) {
   'use strict';
-  const mapElement = document.querySelector('[data-route-map]');
-  const pickers = document.querySelectorAll('[data-location-picker]');
+  root = root || document;
+  const mapElement = root.querySelector('[data-route-map]:not([data-map-bound])');
+  const pickers = root.querySelectorAll('[data-location-picker]:not([data-map-bound])');
   if ((!mapElement && !pickers.length) || !window.L) return;
   const labels = {plan:'Plan',risk:'Risk',action:'Action',opportunity:'Problem statement',feedback:'Feedback'};
   const attribution = 'Rail data: Network Rail / GB Railway Data Ltd / Raileasy UK · <a href="/static/rail/SOURCES.md">Sources & licence</a>';
@@ -31,6 +32,7 @@
     return L.divIcon({className:'record-map-pin type-'+kind,html:node('span',String(count)),iconSize:[32,32],iconAnchor:[16,16]});
   }
   if(mapElement) {
+    mapElement.dataset.mapBound = 'true';
     const records=JSON.parse(document.querySelector('[data-map-records]').dataset.mapRecords);
     const checks=[...document.querySelectorAll('[data-map-type]')];
     const map=createMap(mapElement), markers=L.featureGroup().addTo(map);
@@ -121,6 +123,7 @@
     search?.addEventListener('input',filterHeadcodes);issues?.addEventListener('change',filterHeadcodes);
   }
   pickers.forEach(picker=>{
+    picker.dataset.mapBound = 'true';
     const mode=picker.querySelector('[data-location-mode]'),search=picker.querySelector('[data-location-search]'),results=picker.querySelector('[data-location-results]');
     const status=picker.querySelector('[data-location-search-status]'),panel=picker.querySelector('[data-location-map-panel]');
     const emptySearchHelp=status.textContent;
@@ -202,4 +205,5 @@
     search.addEventListener('change',()=>{const chosen=choices.get(search.value);if(chosen)applySelection(chosen);});
     refresh();paintPin();
   });
-})();
+}
+initialiseRailMaps();

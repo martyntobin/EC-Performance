@@ -1,5 +1,8 @@
+function initialiseHeadcodes(root = document) {
 /* Native selects retain full operator names for keyboard and mobile pickers. */
-document.querySelectorAll('[data-headcode-editor]').forEach(editor => {
+root.querySelectorAll('[data-headcode-editor]').forEach(editor => {
+  if (editor.dataset.headcodesBound) return;
+  editor.dataset.headcodesBound = 'true';
   const rows = editor.querySelector('[data-service-rows]');
   const add = editor.querySelector('[data-add-service]');
   const announce = editor.querySelector('[data-service-announcement]');
@@ -46,3 +49,5 @@ document.querySelectorAll('[data-headcode-editor]').forEach(editor => {
   });
   refresh();
 });
+}
+initialiseHeadcodes();

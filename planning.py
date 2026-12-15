@@ -15,10 +15,11 @@ from urllib.parse import urlsplit, urlencode
 from zoneinfo import ZoneInfo
 
 from bson import ObjectId
-from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template, current_app
+from flask import Blueprint, Response, abort, flash, g, redirect, request, url_for, render_template, current_app, jsonify
 from pymongo import ReturnDocument
 from itsdangerous import URLSafeSerializer, BadSignature
 from werkzeug.datastructures import MultiDict
+from werkzeug.exceptions import Conflict
 
 from plan_timeline import build_timeline
 from route_overview import geography, headcode_register, UNKNOWN_AREA
@@ -1091,6 +1092,20 @@ def register_planning(app, db, hierarchy, protected, page):
         meetings.require_forum(meeting['forum_id'], write=True)
         destination = url_for('meetings.detail', mid=mid, _anchor='meeting-actions')
         signer = URLSafeSerializer(current_app.secret_key, salt='meeting-action')
+        modal = request.args.get('modal') == '1'
+        conflict_message = 'This meeting changed while you were editing. Your notes are still on this page. Copy any unfinished notes before refreshing the meeting.'
+
+        def action_saved(action, identity):
+            if not modal:
+                flash('Action ' + action['reference'] + ' created in the shared Actions tracker.')
+                return redirect(destination, 303)
+            current = meetings.get(mid)
+            return jsonify(message='Action ' + action['reference'] + ' created in the shared Actions tracker.',
+                previous_revision=identity['revision'], revision=current['revision'],
+                conflict=current['revision'] != identity['revision'] + 1,
+                html=render_template('meeting_action_update.html', meeting=current, actions=meetings.actions([current]),
+                    gaps=meetings.gaps(current), uk_datetime=lambda value: value.astimezone(ZoneInfo('Europe/London')).strftime('%d %b %Y, %H:%M %Z')))
+
         error = None
         creation_token = request.form.get('meeting_creation_token', '')
         if request.method == 'POST':
@@ -1099,13 +1114,26 @@ def register_planning(app, db, hierarchy, protected, page):
                 if (identity['meeting'] != mid or identity['by'] != str(g.user['_id']) or
                         not re.fullmatch(r'[a-f0-9]{32}', identity['id'])):
                     abort(400)
+                if modal and (type(identity.get('revision')) is not int or identity.get('item_id', '') != request.args.get('item_id', '')):
+                    abort(400)
             except (BadSignature, KeyError, TypeError):
                 abort(400)
-            if records.find_one({'_id': identity['id'], 'source_meeting_id': mid, 'kind': 'action'}):
-                return redirect(destination, 303)
+            existing = records.find_one({'_id': identity['id'], 'source_meeting_id': mid, 'kind': 'action'})
+            if existing:
+                return action_saved(existing, identity)
         else:
             identity = {'id': uuid.uuid4().hex, 'meeting': mid, 'by': str(g.user['_id'])}
+            if modal:
+                try:
+                    revision = int(request.args.get('meeting_revision', ''))
+                except ValueError:
+                    abort(400)
+                if revision != meeting['revision']:
+                    return jsonify(error=conflict_message, conflict=True), 409
+                identity.update(revision=revision, item_id=request.args.get('item_id', ''))
             creation_token = signer.dumps(identity)
+        if modal and identity['revision'] != meeting['revision']:
+            return jsonify(error=conflict_message, conflict=True), 409
         item = next((item for item in meeting['agenda'] if item['id'] == request.args.get('item_id')), None)
         if request.args.get('item_id') and not item:
             abort(404)
@@ -1132,12 +1160,15 @@ def register_planning(app, db, hierarchy, protected, page):
                     'comments': [{'at': stamp(), 'by': str(g.user['_id']), 'name': g.user['name'], 'body': note}] if note else [],
                     'history': [event('Created from meeting', after=value, message=note)],
                     'assignment_events': assignments.events(value, None, g.user)})
-                meeting = meetings.update(meeting, meeting['revision'],
+                meeting = meetings.update(meeting, identity['revision'] if modal else meeting['revision'],
                     {'pending_actions': meeting.get('pending_actions', []) + [action], 'actions_reviewed': False},
                     'Meeting action created', action['reference'] + ' · ' + action['title'])
                 meetings.sync_actions(meeting)
-                flash('Action ' + action['reference'] + ' created in the shared Actions tracker.')
-                return redirect(destination, 303)
+                return action_saved(action, identity)
+            except Conflict:
+                if not modal:
+                    raise
+                return jsonify(error=conflict_message, conflict=True), 409
             except (ValueError, HierarchyError) as exc:
                 error = str(exc)
         return render('form', title='Create meeting action', kind='action', record=None, values=values,

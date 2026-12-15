@@ -86,7 +86,10 @@ copy?.addEventListener("click", async () => {
   }
 });
 
-document.querySelectorAll('[data-hierarchy]').forEach(group => {
+function initialiseHierarchy(root = document) {
+root.querySelectorAll('[data-hierarchy]').forEach(group => {
+  if (group.dataset.hierarchyBound) return;
+  group.dataset.hierarchyBound = 'true';
   const org = group.querySelector('[data-level="organisation"]');
   const fn = group.querySelector('[data-level="function"]');
   const sub = group.querySelector('[data-level="subfunction"]');
@@ -105,6 +108,8 @@ document.querySelectorAll('[data-hierarchy]').forEach(group => {
   fn?.addEventListener('change', () => { if (sub) sub.value = ''; refresh(); });
   refresh();
 });
+}
+initialiseHierarchy();
 document.querySelectorAll('[data-print]').forEach(button => button.addEventListener('click', () => window.print()));
 document.querySelectorAll('.app-nav a').forEach(link => { if (link.pathname === location.pathname || (link.pathname === '/workspace' && location.pathname === '/planning')) link.setAttribute('aria-current', 'page'); });
 

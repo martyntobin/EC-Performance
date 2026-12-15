@@ -52,3 +52,13 @@
 
 .meeting-attendance-setup .meeting-attendance-head,.meeting-attendance-setup .meeting-attendance-row{grid-template-columns:minmax(0,1fr) 80px 65px}
 @media(max-width:600px){.meeting-attendance-setup .meeting-attendance-head,.meeting-attendance-setup .meeting-attendance-row{grid-template-columns:minmax(0,1fr) 57px 46px}}
+
+.meeting-action-dialog{border:0;border-radius:12px;padding:0;width:min(1040px,calc(100vw - 28px));max-width:none;max-height:92vh;max-height:92dvh;color:var(--ink);box-shadow:0 20px 80px #0005;overflow:hidden}
+.meeting-action-dialog::backdrop{background:#142735a8}
+.meeting-action-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--line);background:#fff}
+.meeting-action-bar h2{font-size:1.4rem;margin:0}.meeting-action-bar p{margin:3px 0 0;font-size:.875rem}
+.meeting-action-content{padding:20px 24px;overflow-y:auto;max-height:calc(92vh - 92px);max-height:calc(92dvh - 92px);background:#fff}
+.meeting-action-content .planning-form{margin:0}.meeting-action-content .form-section{min-width:0}
+.meeting-action-content .form-actions{grid-column:1/-1;position:sticky;bottom:-20px;background:#fff;padding:12px 0;margin:0;border-top:1px solid var(--line)}
+@media(max-width:600px){.meeting-action-bar{padding:12px 16px}.meeting-action-content{padding:16px}.meeting-action-content .planning-form{grid-template-columns:minmax(0,1fr)}.meeting-action-content .form-actions{bottom:-16px}.meeting-action-bar p{max-width:200px}}
+@media print{.meeting-action-dialog,[data-meeting-action-status]{display:none!important}}
