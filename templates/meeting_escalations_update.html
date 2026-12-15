@@ -1,0 +1,5 @@
+{% from 'meeting_escalation_macros.html' import count, card with context %}
+{% from 'meeting_macros.html' import meeting_history with context %}
+{{ count() }}
+{% for item in incoming + outgoing if item.reference==changed_ref %}{{ card(item) }}{% endfor %}
+<div data-meeting-history>{{ meeting_history(meeting) }}</div>

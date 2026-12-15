@@ -120,3 +120,38 @@
   .meeting-section > summary .icon { display: none }
   .meeting-section::details-content { display: block; content-visibility: visible }
 }
+
+.escalation-count { display: inline-block; font-weight: 500; margin-left: 8px; font-size: .88rem; color: #526774 }
+.escalation-count strong, .escalation-date.is-overdue, .escalation-table .is-overdue { color: #a51c38; font-weight: 700 }
+.escalation-controls { margin-bottom: 18px }
+.escalation-controls > p { margin: 0 0 6px }
+.escalation-edit > summary { color: #9e1734; font-weight: 700; padding: 8px 0 }
+.escalation-edit[open] > summary { color: #19394a }
+.escalation-edit > .stack { margin: 10px 0 0 }
+.escalation-edit { margin: 10px 0 0 }
+.escalation-edit [role=alert] { color: #9e1734 }
+.escalation-item { border-top: 1px solid #dce4e8; padding: 16px 0; overflow-wrap: anywhere; scroll-margin: 24px }
+.escalation-item:last-child { padding-bottom: 0 }
+.escalation-item:target, .escalation-item:focus { outline: 2px solid #7cabba; outline-offset: 5px; border-radius: 4px }
+.escalation-meta, .escalation-links { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; font-size: .875rem; color: #526774 }
+.escalation-date { margin-left: auto; font-variant-numeric: tabular-nums }
+.meeting-card .escalation-item h4 { margin: 12px 0 6px; font-size: 1.05rem; line-height: 1.4 }
+.escalation-item p, .escalation-table p { margin: 6px 0; white-space: pre-wrap }
+.escalation-outcome { padding: 10px 12px; border-left: 3px solid #287562; background: #f0f7f6 }
+.escalation-history { font-size: .875rem; margin-top: 10px }
+.escalation-history > summary { cursor: pointer; color: #405e6a }
+.escalation-table td:first-child { min-width: 15rem; width: 44%; overflow-wrap: anywhere }
+.escalation-table time { display: block; white-space: nowrap }
+.meeting-status[data-status="Resolved"] { color: #1b6441; background: #e5f4eb }
+.meeting-status[data-status="In review"] { color: #765001; background: #fff2cc }
+@media (max-width: 600px) {
+  .escalation-date { margin-left: 0 }
+  .escalation-count { display: block; margin: 4px 0 0 }
+}
+@media print {
+  .escalation-controls, .escalation-history, [data-escalation-notice] { display: none !important }
+  .escalation-item { break-inside: avoid; outline: 0 !important }
+  .escalation-table td:first-child { min-width: 0 }
+}
+
+.chair-followup { font-size: .925rem; line-height: 1.5; background: #f2f6f8; border-radius: 6px; padding: 12px }

@@ -18,6 +18,8 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from werkzeug.exceptions import Conflict
 
+import meeting_escalations as escalations
+import meeting_followups as followups
 from scoring import is_closed
 from assignments import normalise_email
 from meeting_documents import (ACCEPT, HELP, MAX_MEETING_FILES, validate_uploads, save_documents,
@@ -112,15 +114,21 @@ def local_start(day, clock):
 
 
 class Meetings:
-    def __init__(self, app, db):
+    def __init__(self, app, db, hierarchy):
+        self.hierarchy = hierarchy
         self.app, self.db, self.rows = app, db, db.meetings
         self.signer = URLSafeTimedSerializer(app.secret_key, salt='meeting-creation')
         self.document_signer = URLSafeTimedSerializer(app.secret_key, salt='meeting-documents')
         self.rows.create_index('reference', unique=True)
+        self.rows.create_index('chair_check_at')
         self.rows.create_index([('created_by', 1), ('meeting_date', -1)])
         self.rows.create_index([('forum_id', 1), ('meeting_date', -1)])
         db.planning_records.create_index([('source_meeting_id', 1), ('kind', 1)])
+        self.rows.create_index('escalations.target_forum_id', sparse=True)
         db.meeting_attachments.create_index('meeting_id')
+
+    def reconcile_followups(self):
+        followups.reconcile(self.db, self.hierarchy, now())
 
     def forums_for(self, user=None, managed=False):
         user = user if user is not None else getattr(g, 'user', None)
@@ -227,19 +235,24 @@ class Meetings:
             revision = int(revision)
         except (ValueError, TypeError):
             raise ValueError('Reopen the meeting before saving.')
-        before = {key: row.get(key) for key in patch if key not in ('pending_actions', 'confirmed_versions')}
-        after = {key: value for key, value in patch.items() if key not in ('pending_actions', 'confirmed_versions')}
+        before = {key: row.get(key) for key in patch if key not in ('pending_actions', 'confirmed_versions', 'escalations')}
+        after = {key: value for key, value in patch.items() if key not in ('pending_actions', 'confirmed_versions', 'escalations')}
         if 'agenda' in patch:
             old_items = {item['id']: item for item in row['agenda']}
             new_items = {item['id']: item for item in patch['agenda']}
             changed = {key for key in old_items.keys() | new_items.keys() if old_items.get(key) != new_items.get(key)}
             before['agenda'] = [item for key, item in old_items.items() if key in changed]
             after['agenda'] = [item for key, item in new_items.items() if key in changed]
+        sync_chair = 'status' in patch or 'meeting_date' in patch
+        if sync_chair:
+            patch = {**patch, 'chair_check_at': now()}
         saved = self.rows.find_one_and_update({'_id': row['_id'], 'revision': revision, **self.scope(managed=True)},
             {'$set': {**patch, 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event(action, detail, before, after)}}, return_document=ReturnDocument.AFTER)
         if not saved:
             abort(409)
+        if sync_chair:
+            followups.sync(self.db, self.hierarchy, saved, now())
         return saved
 
     def editable(self, row):
@@ -388,7 +401,7 @@ class Meetings:
         row = {'_id': mid, 'reference': f"MT{counter['value']:04d}", **values, 'status': 'Scheduled', 'revision': 1,
             'key_topics': [], 'recording_url': '', 'attachments': [],
             'actions_reviewed': False, 'confirmed_versions': [], 'pending_actions': [], 'creation_signature': signature,
-            'created_by': str(g.user['_id']), 'created': now(), 'updated': now(),
+            'created_by': str(g.user['_id']), 'created': now(), 'updated': now(), 'chair_check_at': now(),
             'history': [self.event('Meeting scheduled', after=values)]}
         try:
             self.rows.insert_one(row)
@@ -397,6 +410,7 @@ class Meetings:
             if not saved or saved['creation_signature'] != signature:
                 abort(409)
             return saved
+        followups.sync(self.db, self.hierarchy, row, now())
         return row
 
     def create(self, form):
@@ -502,7 +516,7 @@ class Meetings:
                 snapshot = {key: row.get(key) for key in ('title', 'forum_name', 'meeting_date', 'start_time', 'chair_name', 'deputy_name',
                     'chaired_by', 'agenda', 'summary', 'key_topics', 'decisions', 'attendees', 'apologies', 'period_id',
                     'recording_url', 'attachments')}
-                snapshot.update(confirmed_at=now(), confirmed_by=g.user['name'], revision=row['revision'],
+                snapshot.update(escalations=escalations.snapshot(self, row), confirmed_at=now(), confirmed_by=g.user['name'], revision=row['revision'],
                     actions=[{'id': a['_id'], 'reference': a['reference'], 'title': a['title'], 'status': a['meeting_status']} for a in self.actions([row])])
                 patch.update(confirmed_at=now(), confirmed_by=g.user['name'],
                     confirmed_versions=row.get('confirmed_versions', []) + [snapshot])
@@ -512,6 +526,9 @@ class Meetings:
             patch = self.scheduling(form, row)
             if row['status'] == 'Held' and patch['starts_at'] > now():
                 raise ValueError('A held meeting must keep an actual meeting date in the past.')
+            if patch['forum_id'] != row['forum_id'] and (row.get('escalations') or
+                    self.rows.find_one({'escalations.events.meeting_id': row['_id']}, {'_id': 1})):
+                raise ValueError('Keep the forum on a meeting that has raised or reviewed an escalation.')
             if patch['forum_id'] != row['forum_id'] and self.actions([row]):
                 raise ValueError('This meeting already has actions. Keep its forum to preserve their governance link.')
             return self.update(row, revision, patch, 'Meeting schedule updated', text(form, 'reason', 'Reason', 1000, True))
@@ -545,8 +562,8 @@ class Meetings:
         raise ValueError('Choose a valid meeting update.')
 
 
-def register_meetings(app, db, protected, page, throttle):
-    service = Meetings(app, db)
+def register_meetings(app, db, protected, page, throttle, hierarchy):
+    service = Meetings(app, db, hierarchy)
     app.extensions['meetings'] = service
     app.context_processor(lambda: {'can_manage_meetings': can_manage(), 'can_edit_meetings': service.can_write(),
         'can_schedule_meetings': service.can_write() and any(f.get('active') for f in service.forums_for(managed=True)),
@@ -562,14 +579,28 @@ def register_meetings(app, db, protected, page, throttle):
                 abort(403)
             if request.method == 'POST' and not service.can_write():
                 abort(403)
+            if request.method == 'GET':
+                service.reconcile_followups()
             return handler(*args, **kwargs)
         return checked
+
+    def escalation_context(row):
+        incoming, outgoing = escalations.for_meeting(service, row, now().astimezone(UK).date().isoformat())
+        items = incoming + outgoing
+        return {'incoming': incoming, 'outgoing': outgoing,
+                'open_requests': sum(item['active'] for item in items),
+                'overdue_requests': sum(item['overdue'] for item in items)}
 
     def render(screen, **kwargs):
         people = list(db.users.find({'status': {'$in': ['active', 'invited', 'pending']}}, {'name': 1, 'email': 1}).sort('name', 1))
         forums = service.forums_for(managed=screen == 'create')
         periods = list(db.planning_periods.find().sort('start', -1))
         row = kwargs.get('meeting', {})
+        if screen == 'detail':
+            kwargs.update(escalation_context(row))
+            kwargs['chair_action'] = db.planning_records.find_one({'_id': followups.action_id(row['_id']), 'archived': False},
+                {'reference': 1, 'due_date': 1, 'status': 1})
+            kwargs['chair_due'] = followups.deadline(row)
         selected = kwargs.get('values', {}).get('forum_id', '')
         roster = service.roster(row) if row else service.remembered_roster(selected) if selected else []
         attendance = {'attendance_roster': roster,
@@ -634,6 +665,18 @@ def register_meetings(app, db, protected, page, throttle):
         page_actions = service.actions(rows[:25])
         return render('index', meetings=rows[:25], counts=counts, page_number=number, more=len(rows)>25, meeting_tab=tab,
             action_counts={row['_id']: sum(a['source_meeting_id'] == row['_id'] and a['meeting_status'] != 'Complete' for a in page_actions) for row in rows[:25]})
+
+    @bp.get('/planning/meetings/escalations')
+    @private
+    def escalation_register():
+        status = request.args.get('status', 'Open')
+        term = request.args.get('q', '').strip()[:120]
+        items = escalations.register(service, now().astimezone(UK).date().isoformat(),
+            request.args.get('forum_id', ''), status, term)
+        number = max(1, min(request.args.get('page', 1, type=int), 10000))
+        return render('escalations', title='Escalations', meeting_tab='escalations', search_term=term,
+            escalation_filters=escalations.FILTERS, selected_status=status, page_number=number,
+            escalation_rows=items[(number-1)*25:number*25], total=len(items), more=len(items)>number*25)
 
     @bp.route('/planning/meetings/new', methods=['GET', 'POST'])
     @private
@@ -757,7 +800,36 @@ def register_meetings(app, db, protected, page, throttle):
                 raise ValueError()
             return value
         except (ValueError, TypeError):
-            raise ValueError('Reopen the meeting before saving its recording or documents.')
+            raise ValueError('Reopen the meeting before saving changes.')
+
+    @bp.post('/planning/meetings/<mid>/escalations')
+    @private
+    def escalation(mid):
+        meeting = service.get(mid)
+        try:
+            previous = resource_revision()
+            if previous != meeting['revision']:
+                abort(409)
+            if request.form.get('operation') == 'raise':
+                meeting, ref = escalations.raise_request(service, meeting, request.form, text)
+                message = ref + ' raised.'
+            elif request.form.get('operation') == 'progress':
+                meeting, ref = escalations.progress(service, meeting, request.form)
+                message = ref + ' updated.'
+            else:
+                abort(400)
+        except Conflict:
+            return resource_error(meeting, 'The meeting or escalation has changed. Copy unfinished notes before refreshing.', 409)
+        except ValueError as exc:
+            return resource_error(meeting, str(exc))
+        if request.accept_mimetypes.best != 'application/json':
+            flash(message)
+            return redirect(url_for('meetings.detail', mid=mid, section='escalations', _anchor=ref), 303)
+        return {'message': message, 'reference': ref, 'previous_revision': previous,
+            'revision': meeting['revision'], 'conflict': False,
+            'html': render_template('meeting_escalations_update.html', meeting=meeting, changed_ref=ref,
+                uk_datetime=lambda value: value.astimezone(UK).strftime('%d %b %Y, %H:%M %Z'),
+                **escalation_context(meeting))}
 
     @bp.post('/planning/meetings/<mid>/recording')
     @private
@@ -828,19 +900,21 @@ def register_meetings(app, db, protected, page, throttle):
             'confirmed': sum(row['status'] == 'Confirmed' for row in rows), 'cancelled': sum(row['status'] == 'Cancelled' for row in rows),
             'open': sum(not is_closed(action) for action in actions), 'late': sum(action['meeting_status'] == 'Late' for action in actions),
             'completed': len(completed)}
-        return period, rows, actions, carried, completed, totals
+        requests = escalations.register(service, day, request.args.get('forum_id', ''), 'All',
+            period=period, prior_ids=set(prior_ids))
+        return period, rows, actions, carried, completed, totals, requests
 
     @bp.get('/planning/meetings/report')
     @private
     def report():
-        period, rows, actions, carried, completed, totals = report_data()
+        period, rows, actions, carried, completed, totals, requests = report_data()
         return render('report', title='Meeting period report', period=period, meetings=rows, actions=actions,
-            carried=carried, completed=completed, totals=totals, generated_at=now())
+            carried=carried, completed=completed, totals=totals, generated_at=now(), escalation_rows=requests)
 
     @bp.get('/planning/meetings/report.xlsx')
     @private
     def export():
-        period, rows, actions, carried, completed, totals = report_data()
+        period, rows, actions, carried, completed, totals, requests = report_data()
         book = Workbook()
         book.remove(book.active)
         sheets = {
@@ -873,6 +947,16 @@ def register_meetings(app, db, protected, page, throttle):
                 action['owner_name'], action.get('due_date', ''), action['meeting_status'], completed.isoformat() if isinstance(completed, datetime) else '',
                 'Yes' if action['_id'] in carried_ids else 'No'])
         sheets['Governance summary'].append([period['name'], totals['scheduled'], totals['held'], totals['confirmed'], totals['cancelled'], totals['open'], totals['late'], totals['completed'], now().isoformat()])
+        if requests:
+            sheets['Escalations'] = [['Period', 'Reference', 'Source meeting', 'From forum', 'Receiving forum',
+                'Decision or support needed', 'Impact', 'Decision due', 'Status', 'Overdue now', 'Latest update or decision',
+                'Last updated (UTC)', 'Related work']]
+            for item in requests:
+                last = item['events'][-1]
+                sheets['Escalations'].append([period['name'], item['reference'], item['source_ref'], item['source_name'],
+                    item['target_name'], item['request_text'], item['impact'], item['due_date'], item['status'],
+                    'Yes' if item['overdue'] else 'No', last['detail'], last['at'].isoformat(),
+                    ', '.join(link['reference'] for link in item['links'])])
         for name, data in sheets.items():
             sheet = book.create_sheet(name)
             for row in data:

@@ -172,6 +172,7 @@ def register_planning(app, db, hierarchy, protected, page):
 
     def reconcile():
         """Idempotent on-access reconciliation; no scheduler or mail delivery is implied."""
+        app.extensions['meetings'].reconcile_followups()
         pmap = {p['_id']: p for p in periods.find()}
         grace = rules()['grace_days']
         for m in records.find({'kind': 'milestone', 'archived': False, 'status': {'$nin': ['Complete', OVERDUE]}},
@@ -1283,6 +1284,7 @@ def register_planning(app, db, hierarchy, protected, page):
     @editor
     def edit(rid):
         old = get_record(rid)
+        if old.get('minutes_meeting_id'): abort(409)
         if old['archived'] or old.get('conversion_pending') or (old['kind']=='opportunity' and old.get('plan_id')):
             abort(409)
         if request.method == 'POST':
@@ -1320,6 +1322,7 @@ def register_planning(app, db, hierarchy, protected, page):
     @editor
     def close_record(rid):
         record = get_record(rid)
+        if record.get('minutes_meeting_id'): abort(409)
         if record['kind'] not in ('risk', 'action'): abort(404)
         if record['archived']: abort(409)
         if is_closed(record):
@@ -1359,8 +1362,9 @@ def register_planning(app, db, hierarchy, protected, page):
         feedback_links = list(db.feedback_cases.find({'$or':[{'_id':{'$in':list(record.get('feedback_ids',[]))+([record['source_feedback_id']] if record.get('source_feedback_id') else [])}},{'linked_ids':rid}], 'deleted':{'$ne':True}}, {'reference':1})) if can_manage_feedback() else []
         source_ilr = db.ilr_reviews.find_one({'_id': record.get('source_ilr_id'), **app.extensions['ilr'].scope()},
                                            {'reference': 1}) if record.get('source_ilr_id') else None
-        source_meeting = db.meetings.find_one({'_id': record['source_meeting_id'], **app.extensions['meetings'].scope()},
-            {'reference': 1}) if record.get('source_meeting_id') and can_manage_meetings() else None
+        meeting_id = record.get('minutes_meeting_id') or record.get('source_meeting_id')
+        source_meeting = db.meetings.find_one({'_id': meeting_id, **app.extensions['meetings'].scope()},
+            {'reference': 1}) if meeting_id and can_manage_meetings() else None
         return render('detail', title=record['title'], record=record, linked=linked, parent=parent, linked_feedback=feedback_links,
                       source_ilr=source_ilr, source_meeting=source_meeting,
                       source_problem=records.find_one({'_id':record.get('source_problem_id'), 'kind':'opportunity'}) if record.get('source_problem_id') else None,
@@ -1502,8 +1506,8 @@ def register_planning(app, db, hierarchy, protected, page):
     @bp.post('/planning/record/<rid>/archive')
     @protected(admin=True)
     def archive(rid):
-        if get_record(rid).get('conversion_pending'): abort(409)
         record = get_record(rid)
+        if record.get('conversion_pending') or record.get('minutes_meeting_id'): abort(409)
         try:
             revision = number(request.form.get('revision'), 1, 2147483647)
         except ValueError:

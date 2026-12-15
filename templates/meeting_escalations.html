@@ -1,0 +1,43 @@
+{% from 'meeting_escalation_macros.html' import count, card, common_fields with context %}
+{% set failed = error and request.endpoint == 'meetings.escalation' %}
+<details class="meeting-card meeting-section" id="meeting-escalations"{% if failed or request.args.get('section')=='escalations' %} open{% endif %}>
+  <summary><h2><span>Escalations {{ count() }}</span>{{ icon('chevron') }}</h2></summary>
+  <div class="escalation-controls">
+    <p class="muted">Ask another forum for a decision or support. The request stays open until the forum resolves it or you withdraw it.</p>
+    <a href="{{ url_for('meetings.escalation_register',forum_id=meeting.forum_id) }}">View forum escalations</a>
+    {% if editable %}
+    {% set values = request.form if failed and request.form.get('operation')=='raise' else {} %}
+    <details class="meeting-edit escalation-edit" {% if values %}open{% endif %}>
+      <summary>Raise escalation</summary>
+      <form method="post" class="stack" action="{{ url_for('meetings.escalation',mid=meeting._id) }}" data-meeting-resource="escalation">
+        <input type="hidden" name="operation" value="raise">
+        <div class="meeting-two-fields">
+          <label class="field"><span>Escalate to forum</span><select name="target_forum_id" required>
+            <option value="">Select receiving forum</option>
+            {% for forum in forums if forum.active and forum._id != meeting.forum_id %}
+              <option value="{{ forum._id }}" {% if values.get('target_forum_id')==forum._id %}selected{% endif %}>{{ forum.name }}</option>
+            {% endfor %}
+          </select></label>
+          <label class="field"><span>Decision needed by</span><input type="date" name="due_date" min="{{ meeting.meeting_date }}" required value="{{ values.get('due_date','') }}"></label>
+        </div>
+        <label class="field"><span>What decision or support do you need?</span>
+          <textarea name="request_text" required maxlength="300" rows="2" placeholder="For example, approve extra turnaround support at York for the next period.">{{ values.get('request_text','') }}</textarea>
+        </label>
+        <label class="field"><span>Impact if delayed (optional)</span><textarea name="impact" rows="2" maxlength="2000">{{ values.get('impact','') }}</textarea></label>
+        {{ common_fields(values) }}
+        <div><button class="primary">Raise escalation</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+  <p data-escalation-notice role="status" hidden></p>
+  {% if incoming %}
+  <h3>For this forum</h3>
+  {% for item in incoming %}{{ card(item) }}{% endfor %}
+  {% endif %}
+  <div data-escalation-outgoing {% if not outgoing %}hidden{% endif %}>
+    <h3>Raised here</h3>
+    {% for item in outgoing %}{{ card(item) }}{% endfor %}
+  </div>
+  {% if not incoming and not outgoing %}<p class="muted" data-no-escalations>No escalations.</p>{% endif %}
+</details>

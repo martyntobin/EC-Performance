@@ -7,6 +7,7 @@ from record_references import RecordReferences
 
 
 LABELS = {
+    '/planning/meetings/escalations': 'Escalations',
     '/planning/meetings': 'Meetings', '/planning/meetings/report': 'Meeting period report', '/planning/meetings/diary': 'Meeting diary',
     '/planning/feedback': 'Feedback', '/planning/feedback-access': 'Users and access', '/planning/settings/people': 'Users and access', '/review': 'Users and access',
     '/planning/ilr': 'Incident Learning Reviews',

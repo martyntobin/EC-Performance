@@ -795,7 +795,7 @@ def create_app(config=None, database=None):
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     recover_ilr_submission = register_ilr(app, database, protected, page, visitor_limit)
-    register_meetings(app, database, protected, page, throttle)
+    register_meetings(app, database, protected, page, throttle, hierarchy)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     register_security_history(app, database, protected, page)

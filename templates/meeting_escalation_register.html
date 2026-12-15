@@ -1,0 +1,27 @@
+{% from 'meeting_escalation_macros.html' import register_table with context %}
+<div class="page-heading">
+  <div><h1 id="page-title">Escalations</h1>
+    <p class="intro">Choose a request to see its history or record a decision. Raise new requests from a meeting.</p>
+  </div>
+</div>
+<form class="scope-filters" method="get">
+  <label class="field"><span>Forum (from or to)</span><select name="forum_id">
+    <option value="">All forums</option>
+    {% for forum in forums %}<option value="{{ forum._id }}" {% if request.args.get('forum_id')==forum._id %}selected{% endif %}>{{ forum.name }}</option>{% endfor %}
+  </select></label>
+  <label class="field"><span>Status</span><select name="status">{% for status in escalation_filters %}
+    <option {% if status==selected_status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+  <label class="field"><span>Search request or reference</span><input type="search" name="q" maxlength="120" value="{{ search_term }}"></label>
+  <button class="secondary">Apply filters</button><a href="{{ url_for('meetings.escalation_register') }}">Clear</a>
+</form>
+<section class="meeting-card">
+  <h2>{{ total }} {{ 'escalation' if total==1 else 'escalations' }}</h2>
+  {{ register_table(escalation_rows) }}
+</section>
+{% if more or page_number>1 %}
+<div class="actions">
+  {% for number, label in [(page_number-1,'Previous'), (page_number+1,'Next')] if (number<page_number and number>0) or (number>page_number and more) %}
+  <a href="{{ url_for('meetings.escalation_register', page=number, status=selected_status, forum_id=request.args.get('forum_id',''), q=search_term) }}">{{ label }}</a>
+  {% endfor %}
+</div>
+{% endif %}

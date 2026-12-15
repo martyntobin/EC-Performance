@@ -1,0 +1,95 @@
+{% from 'meeting_macros.html' import status_badge with context %}
+
+{% macro count() %}
+<span data-escalation-count class="escalation-count">{{ open_requests }} open{% if overdue_requests %} · <strong>{{ overdue_requests }} overdue</strong>{% endif %}</span>
+{% endmacro %}
+
+{% macro links(item) %}
+{% if item.links %}<span class="escalation-links">Linked work
+  {% for link in item.links %}<a href="{{ nav_url('planning.detail', rid=link.id) }}">{{ link.reference }}</a>{% endfor %}
+</span>{% endif %}
+{% endmacro %}
+
+{% macro common_fields(values) %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="revision" value="{{ meeting.revision }}">
+<label class="field"><span>Linked work (optional)</span>
+  <input name="references" maxlength="100" value="{{ values.get('references','') }}" placeholder="R0118, A0122" autocomplete="off">
+  <small class="muted">Enter up to five references for existing risks, actions, plans, milestones or problem statements.</small>
+</label>
+<p data-resource-status role="status" hidden></p>
+{% endmacro %}
+
+{% macro card(item) %}
+{% set received = meeting._id != item.source_id %}
+{% set respond = can_manage_meeting_forum(item.target_forum_id) and (not received or meeting.status in ('Scheduled','Held')) %}
+{% set withdraw = not received and can_manage_meeting_forum(item.source_forum_id) %}
+{% set failed = error and request.endpoint=='meetings.escalation' and request.form.get('escalation_ref')==item.reference %}
+{% set last = item.events[-1] %}
+<article class="escalation-item" id="{{ item.reference }}" tabindex="-1">
+  <div class="escalation-meta">
+    <strong>{{ item.reference }}</strong>
+    {% if received %}<a href="{{ nav_url('meetings.detail',mid=item.source_id,section='escalations',_anchor=item.reference) }}">From {{ item.source_name }}</a>
+    {% else %}<span>To {{ item.target_name }}</span>{% endif %}
+    {{ status_badge(item.status) }}
+    <span class="escalation-date{% if item.overdue %} is-overdue{% endif %}">{{ 'Overdue' if item.overdue else 'Due' }} · {{ item.due_date }}</span>
+  </div>
+  <h4>{{ item.request_text }}</h4>
+  {% if item.impact %}<p class="prose">{{ item.impact }}</p>{% endif %}
+  {{ links(item) }}
+  {% if last.detail %}<p class="escalation-outcome prose"><strong>{{ 'Decision' if item.status=='Resolved' else 'Reason' if item.status=='Withdrawn' else 'Latest update' }}</strong> · {{ last.detail }}</p>{% endif %}
+  <details class="escalation-history">
+    <summary>History ({{ item.events|length }})</summary>
+    {% for event in item.events|reverse %}
+    <div class="timeline">
+      <strong>{{ event.action }}</strong> · {{ event.name }} · {{ uk_datetime(event.at) }}
+      {% if event.meeting_id %} · <a href="{{ nav_url('meetings.detail',mid=event.meeting_id,section='escalations',_anchor=item.reference) }}">{{ event.meeting_reference }}</a>{% endif %}
+      {% if event.detail %}<p class="prose">{{ event.detail }}</p>{% endif %}
+      {% if event.links %}<p>Linked {{ event.links|join(', ') }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </details>
+  {% if item.active and (respond or withdraw) %}
+  <details class="meeting-edit escalation-edit" {% if failed %}open{% endif %}>
+    <summary>{{ 'Update escalation' if respond else 'Withdraw escalation' }}</summary>
+    <form class="stack" method="post" action="{{ url_for('meetings.escalation',mid=meeting._id) }}" data-meeting-resource="escalation">
+      <input type="hidden" name="operation" value="progress">
+      <input type="hidden" name="source_id" value="{{ item.source_id }}">
+      <input type="hidden" name="escalation_ref" value="{{ item.reference }}">
+      <input type="hidden" name="event_count" value="{{ item.events|length }}">
+      <label class="field"><span>Status</span><select name="next_status" required>
+        {% if respond %}<option value="">Choose status</option>{% endif %}
+        {% for choice in ['In review','Resolved','Withdrawn'] if (choice=='Withdrawn' and withdraw) or (choice!='Withdrawn' and respond) %}
+        <option {% if failed and request.form.get('next_status')==choice %}selected{% endif %}>{{ choice }}</option>
+        {% endfor %}
+      </select></label>
+      <label class="field"><span>{{ 'Update, decision or reason for withdrawal' if respond and withdraw else 'Update or decision' if respond else 'Reason for withdrawal' }}</span>
+        <textarea name="outcome" rows="3" maxlength="2000" required>{{ request.form.get('outcome','') if failed else '' }}</textarea>
+      </label>
+      {{ common_fields(request.form if failed else {}) }}
+      <div><button class="primary">{{ 'Save update' if respond else 'Withdraw escalation' }}</button></div>
+    </form>
+  </details>
+  {% endif %}
+</article>
+{% endmacro %}
+
+{% macro register_table(items) %}
+<div class="table-wrap"><table class="records-table escalation-table">
+  <thead><tr><th>Decision or support needed</th><th>From</th><th>To</th><th>Due</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for item in items %}
+    <tr>
+      <td><small>{{ item.reference }}</small>
+        <a href="{{ nav_url('meetings.detail',mid=item.source_id,section='escalations',_anchor=item.reference) }}">{{ item.request_text }}</a>
+        {% if item.events[-1].detail %}<p class="prose">{{ item.events[-1].detail }}</p>{% endif %}
+        {{ links(item) }}
+      </td>
+      <td>{{ item.source_name }}</td><td>{{ item.target_name }}</td>
+      <td><time datetime="{{ item.due_date }}">{{ item.due_date }}</time>{% if item.overdue %}<strong class="is-overdue">Overdue</strong>{% endif %}</td>
+      <td>{{ status_badge(item.status) }}</td>
+    </tr>
+  {% else %}<tr><td colspan="5">No escalations match these filters.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
