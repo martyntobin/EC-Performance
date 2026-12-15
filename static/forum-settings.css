@@ -1,0 +1,8 @@
+.forum-manager-picker{min-width:0;border:1px solid #dce4e8;border-radius:8px;padding:18px;grid-column:1/-1}
+.forum-manager-picker legend{font-weight:700;padding:0 6px}
+.forum-manager-list{max-height:240px;overflow:auto;margin-top:14px;border-block:1px solid #e1e7eb}
+.forum-manager-list .check{display:flex;align-items:center;gap:10px;padding:10px 4px;margin:0;min-height:44px;border-bottom:1px solid #edf1f3}
+.forum-manager-list input{width:19px;height:19px;flex-shrink:0;accent-color:#b51c3b}
+.forum-manager-list small{display:block;color:#61727b;font-size:.85rem;margin-top:3px;overflow-wrap:anywhere}
+.forum-manager-picker>.muted{font-size:.875rem;line-height:1.5;margin:12px 0 0}
+.forum-manager-picker [hidden]{display:none!important}

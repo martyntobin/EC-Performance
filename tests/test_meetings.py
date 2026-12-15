@@ -64,7 +64,7 @@ def add_action(client, db, row, **values):
     return response, db.planning_records.find_one({'source_meeting_id': row['_id']}), data
 
 
-def test_meetings_are_owner_only_even_for_chairs_other_administrators_and_direct_links(env):
+def test_unassigned_administrators_cannot_access_meetings_or_direct_links(env):
     app, db = env
     admin = owner(app)
     row, _ = schedule(admin, db)
@@ -72,7 +72,6 @@ def test_meetings_are_owner_only_even_for_chairs_other_administrators_and_direct
     member, user = request_member(app, db)
     activate(member, issue(admin, user['_id']))
     db.users.update_one({'_id': user['_id']}, {'$set': {'role': 'admin'}})
-    db.planning_lookups.update_one({'_id': row['forum_id']}, {'$set': {'chair_id': str(user['_id']), 'chair_email': user['email']}})
     assert '>Meetings</a>' not in get(member, '/workspace').text
     for path in ('/planning/meetings', '/planning/meetings/new', '/planning/meetings/report', '/planning/meetings/diary',
             '/planning/meetings/report.xlsx', '/planning/meetings/' + row['_id'],
@@ -248,7 +247,7 @@ def test_period_report_uses_meeting_date_keeps_carried_actions_and_exports_safe_
     assert book['Meeting outcomes']['D2'].value == '=Untrusted title'
     assert book['Meeting outcomes']['D2'].data_type == 's'
     assert {book['Actions'].cell(i, 2).value for i in range(2, book['Actions'].max_row+1)} == {previous_action['reference'], current_action['reference']}
-    assert get(client, path + '&forum_id=unknown').status_code == 200
+    assert get(client, path + '&forum_id=unknown').status_code == 404
     assert '=Untrusted title' not in get(client, path + '&forum_id=unknown').text
     assert get(client, '/planning/meetings/report?period_id=unknown').status_code == 400
 
@@ -317,7 +316,7 @@ def test_completed_deliverables_from_earlier_meetings_are_reported_in_completion
     assert 'Deliverables completed in period' in response.text and action['title'] in response.text
 
 
-def test_simplified_meeting_form_and_two_tabs_keep_forums_in_settings(env):
+def test_schedule_form_contains_preparation_only_and_keeps_forums_in_settings(env):
     app, db = env
     client = owner(app)
     selected = forum(client, db)
@@ -327,12 +326,12 @@ def test_simplified_meeting_form_and_two_tabs_keep_forums_in_settings(env):
     assert '>Forums</a>' not in nav and '>Period report</a>' not in nav
     assert '>Period report</a>' in page.text
     create = get(client, '/planning/meetings/new?forum_id=' + selected['_id'])
-    for label in ('Review period', 'Meeting date', 'Chair', 'Attendees and apologies', 'Agenda', 'Summary of meeting', 'Decisions made'):
+    for label in ('Review period', 'Meeting date', 'Chair', 'Expected attendees', 'Agenda'):
         assert label in create.text
-    for field in ('quorum', 'start_time', 'duration', 'location', 'deputy_contact', 'chaired_by'):
+    for field in ('quorum', 'start_time', 'duration', 'location', 'deputy_contact', 'chaired_by', 'summary', 'decisions', 'apology', 'attendee'):
         assert 'name="' + field + '"' not in create.text
     assert '<textarea name="attendees"' not in create.text and '<textarea name="apologies"' not in create.text
-    assert 'type="checkbox" name="attendee"' in create.text
+    assert 'type="checkbox" name="expected_attendee"' in create.text
     assert 'Quoracy' not in create.text
     assert '<th>Chair</th>' in get(client, '/planning/settings/forum').text
 
@@ -353,8 +352,8 @@ def test_checkbox_attendance_reloads_remembers_people_per_forum_and_clears_new_t
     create = get(client, '/planning/meetings/new?forum_id=' + row['forum_id'])
     assert 'Fixture guest' in create.text and 'Another guest' in create.text
     assert not re.search(r'name="(?:attendee|apology)"[^>]* checked', create.text)
-    # Unrelated records never become this owner's remembered roster.
-    other = {**row, '_id': uuid.uuid4().hex, 'reference': 'OTHER', 'created_by': 'someone-else',
+    # Unrelated forums never supply the remembered roster.
+    other = {**row, '_id': uuid.uuid4().hex, 'reference': 'OTHER', 'created_by': 'someone-else', 'forum_id': 'private-other-forum',
         'created': datetime(2099, 1, 1, tzinfo=timezone.utc), 'attendance_roster': [roster_person('Private other owner')]}
     db.meetings.insert_one(other)
     assert 'Private other owner' not in get(client, '/planning/meetings/new?forum_id=' + row['forum_id']).text
@@ -422,7 +421,7 @@ def test_explicit_review_period_controls_filter_and_report_independently_of_meet
     row, _ = schedule(client, db, selected, meeting_date='2026-12-10', period_id=period['_id'],
         summary='Reviewing an earlier period', decisions='Proceed')
     assert row['period_id'] == period['_id'] and row['start_time'] == '10:00'
-    assert row['summary'] == 'Reviewing an earlier period'
+    assert row['summary'] == '' and row['decisions'] == ''
     report = get(client, '/planning/meetings/report?period_id=' + period['_id'])
     assert row['title'] in report.text
     listing = get(client, '/planning/meetings?view=past&period_id=' + period['_id'] + '&q=' + row['reference'])
@@ -476,7 +475,7 @@ def test_date_only_scheduling_retains_checkbox_people_and_rejects_wrong_forum_ro
     response = post(client, '/planning/meetings/new', data)
     assert response.status_code == 303, response.text
     row = db.meetings.find_one({})
-    assert row['attendees'] == ['Fixture guest'] and row['period_id'] == period['_id']
+    assert row['attendees'] == [] and row['attendance_roster'] == [person] and row['period_id'] == period['_id']
 
 
 def batch_form(client, selected, **values):
@@ -506,7 +505,7 @@ def test_multiple_dates_make_independent_records_with_their_own_review_periods_a
         assert row['attendance_roster'] == rows[0]['attendance_roster']
         assert row['attendees'] == [] and row['apologies'] == []
         assert row['summary'] == '' and row['decisions'] == ''
-    assert rows[0]['attendees'] == ['Fixture delegate'] and rows[0]['summary'] == 'First meeting only'
+    assert rows[0]['attendees'] == [] and rows[0]['summary'] == '' and rows[0]['decisions'] == ''
     assert all(r['chair_email'] == ADMIN and r['status'] == 'Scheduled' for r in rows)
     assert len({item['id'] for row in rows for item in row['agenda']}) == 6
     assert post(client, '/planning/meetings/new', data).status_code == 303
@@ -563,7 +562,7 @@ def test_interrupted_multiple_date_save_recovers_without_duplicates_or_overwrite
     assert db.meetings.find_one({'_id': first['_id']})['summary'] == 'Already edited after interruption'
 
 
-def test_diary_mine_matches_roles_and_attendance_while_show_all_keeps_owner_scope(env, monkeypatch):
+def test_diary_mine_matches_roles_and_attendance_within_authorized_forums(env, monkeypatch):
     app, db = env
     monkeypatch.setattr('meetings.now', lambda: datetime(2026, 12, 15, 12, tzinfo=timezone.utc))
     client = owner(app)
@@ -579,7 +578,7 @@ def test_diary_mine_matches_roles_and_attendance_while_show_all_keeps_owner_scop
     boundary, _ = schedule(client, db, selected, title='January in same rail period', meeting_date='2027-01-02')
     following, _ = schedule(client, db, selected, title='Following period diary fixture', meeting_date='2027-01-16')
     db.meetings.insert_one({**chair, '_id': uuid.uuid4().hex, 'reference': 'FOREIGN',
-        'title': 'Private other owner meeting', 'created_by': 'another-owner'})
+        'title': 'Private other owner meeting', 'created_by': 'another-owner', 'forum_id': 'unauthorized-forum'})
     period = db.planning_periods.find_one({'start': {'$lte': '2026-12-16'}, 'end': {'$gte': '2026-12-16'}})
     path = f"/planning/meetings/diary?year={period['year']}&period={period['number']}"
     # Diary dates follow the rail calendar even when a meeting reviews an earlier period.
@@ -610,5 +609,7 @@ def test_diary_mine_matches_roles_and_attendance_while_show_all_keeps_owner_scop
 
 @pytest.mark.parametrize('query', ['year=unknown', 'year=2050', 'period=0', 'period=14', 'period=invalid', 'view=unknown'])
 def test_diary_rejects_invalid_rail_years_periods_and_scopes(env, query):
-    app, _ = env
-    assert get(owner(app), '/planning/meetings/diary?' + query).status_code == 400
+    app, db = env
+    client = owner(app)
+    forum(client, db)
+    assert get(client, '/planning/meetings/diary?' + query).status_code == 400

@@ -35,7 +35,7 @@ from problem_statements import WSM_MODELS, LDG_AREAS, ORGANISATIONS, IMPACTS, IM
 from hierarchy import HierarchyError
 from feedback import can_manage as can_manage_feedback, CONVERSIONS, feedback_geography, submitter_name, response_due
 from feedback_forum import ensure_feedback_forum, backfill_feedback_forum
-from meetings import can_manage as can_manage_meetings, leadership as forum_leadership
+from meetings import can_manage as can_manage_meetings, leadership as forum_leadership, nominated_managers
 from scoring import (DEFAULT_RULES, MILESTONE_STATUSES, MILESTONE_RAG, OVERDUE, action_rag,
                      CLOSED_STATUSES, is_closed, individual_plan, overall_rag, overdue_milestone, plan_rollup, risk_rag, risk_rollup)
 
@@ -1088,6 +1088,7 @@ def register_planning(app, db, hierarchy, protected, page):
     def meeting_create_action(mid):
         meetings = app.extensions['meetings']
         meeting = meetings.get(mid)
+        meetings.require_forum(meeting['forum_id'], write=True)
         destination = url_for('meetings.detail', mid=mid, _anchor='meeting-actions')
         signer = URLSafeSerializer(current_app.secret_key, salt='meeting-action')
         error = None
@@ -1690,6 +1691,7 @@ def register_planning(app, db, hierarchy, protected, page):
                         if key and not old:
                             abort(404)
                         data.update(forum_leadership(form, assignments, db.users, old))
+                        data.update(nominated_managers(form, db.users, old))
                     if section == 'link':
                         data['url'] = clean_url(text(form, 'url', 'URL', True, 2000))
                     if key:
@@ -1697,6 +1699,8 @@ def register_planning(app, db, hierarchy, protected, page):
                             abort(409)
                     else:
                         lookups.insert_one({'_id': uuid.uuid4().hex, **data, 'revision': 1, 'history': [event('Lookup created', after=data)]})
+                    if section == 'forum':
+                        g.pop('meeting_forum_access', None)
                 elif section == 'people':
                     uid = form.get('id', '')
                     if not ObjectId.is_valid(uid):
@@ -1734,8 +1738,9 @@ def register_planning(app, db, hierarchy, protected, page):
         chosen = None
         if section == 'periods' and request.args.get('id'):
             chosen = periods.find_one({'_id': request.args['id']})
-        if section == 'forum' and request.args.get('id'):
-            chosen = lookups.find_one({'_id': request.args['id'], 'kind': 'forum'})
+        forum_key = request.form.get('id') if request.method == 'POST' else request.args.get('id')
+        if section == 'forum' and forum_key:
+            chosen = lookups.find_one({'_id': forum_key, 'kind': 'forum'})
             if not chosen:
                 abort(404)
         stats = []
@@ -1745,8 +1750,13 @@ def register_planning(app, db, hierarchy, protected, page):
                     stats.append({'name': unit['name'], 'org': next((u['name'] for u in hierarchy.all() if u['_id'] == unit['parent']), ''),
                         'users': db.users.count_documents({'function_id': unit['_id'], 'status': 'active'}),
                         **{k: records.count_documents({'kind': k, 'function_id': unit['_id'], 'archived':False}) for k in KINDS}})
+        entries = list(lookups.find({'kind':section}).sort('name',1))
+        manager_ids = {uid for entry in entries for uid in entry.get('meeting_manager_ids', [])} if section == 'forum' else set()
+        manager_people = list(db.users.find({'$or': [{'status': 'active'}, {'_id': {'$in': [ObjectId(uid) for uid in manager_ids if ObjectId.is_valid(uid)]}}]},
+            {'name': 1, 'email': 1, 'status': 1}).sort('name', 1)) if section == 'forum' else []
         return render('config', title='Settings', section=section, rule_doc=settings.find_one({'_id':'rag'}), rule_labels=RULE_LABELS,
-                      entries=list(lookups.find({'kind':section}).sort('name',1)), chosen=chosen,
+                      entries=entries, chosen=chosen, manager_people=manager_people,
+                      manager_names={str(p['_id']): p['name'] for p in manager_people},
                       values=request.form if request.method == 'POST' else chosen or {},
                       email_templates=list(settings.find({'_id': {'$in':['email-period','email-overdue']}})), stats=stats, error=error), 400 if error else 200
 

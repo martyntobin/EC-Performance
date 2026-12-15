@@ -72,10 +72,14 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
     row.querySelector('[name=attendance_person]').value = JSON.stringify(person);
     row.querySelector('[data-person-name-text]').textContent = person.name;
     row.querySelector('[data-person-email-text]').textContent = person.email;
-    row.querySelector('[name=attendee]').value = person.id;
-    row.querySelector('[name=apology]').value = person.id;
-    row.querySelector('[data-attended-label]').textContent = 'Attended · ' + person.name;
-    row.querySelector('[data-apology-label]').textContent = 'Apology · ' + person.name;
+    for (const [name, label, marker] of [['attendee','Attended','attended'], ['apology','Apology','apology'], ['expected_attendee','Expected attendee','expected']]) {
+      const checkbox = row.querySelector('[name=' + name + ']');
+      if (checkbox) {
+        checkbox.value = person.id;
+        if (name === 'expected_attendee') checkbox.checked = true;
+        row.querySelector('[data-' + marker + '-label]').textContent = label + ' · ' + person.name;
+      }
+    }
     row.querySelector('[data-remove-person]').setAttribute('aria-label', 'Remove ' + person.name + ' from this meeting’s list');
     list.append(row);
     emptyState();
@@ -89,7 +93,7 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
     const person = matches[0] || {id: crypto.randomUUID().replaceAll('-', ''), name: value, email: ''};
     if (rows().some(row => (person.email && normal(row.dataset.personEmail) === normal(person.email)) ||
         ((!person.email || !row.dataset.personEmail) && normal(row.dataset.personName) === normal(person.name)))) {
-      return fail('This person is already on the list. Tick their attendance above.');
+      return fail('This person is already on the list.');
     }
     if (rows().length >= 80) return fail('A meeting can have up to 80 people on its list.');
     append(person);
