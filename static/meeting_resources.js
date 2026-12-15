@@ -55,6 +55,8 @@
       status.textContent = data.message + (unsavedLink ? ' You have further unsaved changes to this link.' : '');
       report(data.message + (conflict ? ' The meeting has also changed. Copy unfinished notes before refreshing.' : ''), conflict);
     } catch (error) {
+      const section = form.closest('details.meeting-section');
+      if (section) section.open = true;
       status.textContent = error instanceof TypeError ? 'The connection was interrupted. Your notes and selected files are still here. Retry safely to check or finish this save.' : error.message;
       status.setAttribute('role', 'alert');
     } finally {

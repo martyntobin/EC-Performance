@@ -92,3 +92,31 @@
   .meeting-attendance-panel > summary .icon { grid-area: 1 / 2 / 3 / 3 }
 }
 @media print { .meeting-attendance-panel { display: none !important } }
+
+.meeting-section > summary { list-style: none }
+.meeting-section > summary::-webkit-details-marker { display: none }
+.meeting-section > summary h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 1.25rem;
+  margin: 0;
+}
+.meeting-section > summary .icon { flex-shrink: 0 }
+.meeting-section[open] > summary .icon { transform: rotate(180deg) }
+@media screen {
+  .meeting-section { --section-inset: 24px; padding: 0 var(--section-inset) }
+  .meeting-section[open] { padding-bottom: var(--section-inset) }
+  .meeting-section > summary { margin: 0 calc(-1 * var(--section-inset)); padding: 16px var(--section-inset) }
+  .meeting-section[open] > summary { border-bottom: 1px solid #dce4e8; margin-bottom: 16px }
+}
+@media screen and (max-width: 900px) {
+  .meeting-section { --section-inset: 16px }
+  .meeting-section > summary h2 { font-size: 1.1rem }
+}
+@media print {
+  details.meeting-section > summary { display: block !important; margin-bottom: 15px }
+  .meeting-section > summary .icon { display: none }
+  .meeting-section::details-content { display: block; content-visibility: visible }
+}

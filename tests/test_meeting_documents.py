@@ -1,6 +1,7 @@
 """Recording links and durable documents follow meeting viewing and management rights."""
 import html
 import io
+import re
 
 import pytest
 from openpyxl import load_workbook
@@ -33,6 +34,36 @@ def files():
 def upload(client, row, token=None, selected=None, **values):
     return resource_post(client, row, '/attachments', {'upload_token': token or upload_token(client, row),
         'attachments': files() if selected is None else selected, **values})
+
+
+def test_meeting_sections_start_closed_for_editors_and_readers(env):
+    app, db = env
+    admin = owner(app)
+    row, _ = schedule(admin, db)
+    reader, _ = colleague(app, db, role='viewer')
+    for client in (admin, reader):
+        page = get(client, '/planning/meetings/' + row['_id'])
+        for name, heading, content in [
+            ('recording', 'Teams recording', 'data-meeting-recording-view'),
+            ('documents', 'Documents &amp; attachments', 'data-meeting-documents-list'),
+            ('actions', 'Actions and deliverables', 'data-meeting-actions-list'),
+        ]:
+            panel = re.search(rf'<details class="meeting-card meeting-section" id="meeting-{name}">(.*?)</details>', page.text, re.S)
+            assert panel and f'<summary><h2>{heading}' in panel[1]
+            assert content in panel[1].split('</summary>')[1]
+        assert ('data-meeting-add-action' in panel[1]) == (client is admin)
+
+
+@pytest.mark.parametrize('path,section', [('/recording', 'recording'), ('/attachments', 'documents')])
+def test_resource_error_expands_only_the_relevant_meeting_section(env, path, section):
+    app, db = env
+    admin = owner(app)
+    row, _ = schedule(admin, db)
+    data = {'recording_url': 'http://invalid.example'} if path == '/recording' else {'upload_token': upload_token(admin, row)}
+    response = resource_post(admin, row, path, data, json=False)
+    assert response.status_code == 400
+    opened = re.findall(r'<details class="meeting-card meeting-section" id="meeting-(\w+)" open>', response.text)
+    assert opened == [section]
 
 
 def test_existing_notes_use_new_label_without_rewriting_content(env):

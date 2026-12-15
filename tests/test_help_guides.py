@@ -28,6 +28,7 @@ def test_help_links_and_downloads_for_signed_in_viewers(env):
     assert 'href="/help"' in get(client, '/workspace').text
     page = get(client, '/help')
     assert page.status_code == 200 and 'aria-current="page">Help</strong>' in page.text
+    assert 'from a problem statement' in page.text and 'sketch template' in page.text
     for name in ['Getting_access.pdf', 'Portal_process_chart.pdf', 'Portal_process_chart.drawio']:
         path = '/help/guides/' + name
         assert f'href="{path}"' in page.text

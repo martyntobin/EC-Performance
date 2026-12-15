@@ -1,4 +1,23 @@
 document.querySelectorAll('[data-meeting-print]').forEach(button => button.addEventListener('click', () => window.print()));
+
+// Include all three sections in print, then restore the reader's choices.
+const meetingSections = document.querySelectorAll('details.meeting-section');
+if (meetingSections.length) {
+  const openedForPrint = new Set();
+  window.addEventListener('beforeprint', () => {
+    for (const section of meetingSections) {
+      if (!section.open) {
+        openedForPrint.add(section);
+        section.open = true;
+      }
+    }
+  });
+  window.addEventListener('afterprint', () => {
+    for (const section of openedForPrint) section.open = false;
+    openedForPrint.clear();
+  });
+}
+
 document.querySelectorAll('[data-meeting-schedule]').forEach(form => {
   const forum = form.querySelector('[data-meeting-forum]');
   forum?.addEventListener('change', () => {

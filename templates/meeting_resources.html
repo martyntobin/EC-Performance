@@ -1,13 +1,13 @@
-<section class="meeting-card" id="meeting-recording"><h2>Teams recording</h2>
+{% call meeting_section('meeting-recording', 'Teams recording', 'meetings.save_recording') %}
 <div data-meeting-recording-view>{% include 'meeting_recording_link.html' %}</div>
 {% if editable %}<form method="post" action="{{ url_for('meetings.save_recording',mid=meeting._id) }}" class="stack meeting-resource-form" data-meeting-resource="recording">{{ csrf() }}<input type="hidden" name="revision" value="{{ meeting.revision }}">
 <label class="field"><span>Teams recording link</span><input type="url" name="recording_url" maxlength="4096" placeholder="https://…" value="{{ request.form.get('recording_url','') if request.endpoint=='meetings.save_recording' and request.method=='POST' else meeting.get('recording_url','') }}"></label>
 <button type="submit" class="secondary">Save recording link</button><p data-resource-status role="status" hidden></p></form>{% endif %}
-</section>
-<section class="meeting-card" id="meeting-documents"><h2>Documents &amp; attachments</h2>
+{% endcall %}
+{% call meeting_section('meeting-documents', 'Documents & attachments', 'meetings.upload_documents') %}
 <div data-meeting-documents-list>{% include 'meeting_documents_list.html' %}</div>
 {% if editable %}<form method="post" action="{{ url_for('meetings.upload_documents',mid=meeting._id) }}" enctype="multipart/form-data" class="stack meeting-resource-form" data-meeting-resource="attachments">{{ csrf() }}<input type="hidden" name="revision" value="{{ meeting.revision }}"><input type="hidden" name="upload_token" value="{{ document_upload_token }}">
 <label class="field"><span>Choose documents</span><input type="file" name="attachments" accept="{{ meeting_document_accept }}" multiple required aria-describedby="meeting-document-help"></label>
 <small class="muted" id="meeting-document-help">{{ meeting_document_help }} Up to 50 documents per meeting.</small>
 <button type="submit" class="secondary">Upload documents</button><p data-resource-status role="status" hidden></p></form>{% endif %}
-</section>
+{% endcall %}
