@@ -202,6 +202,7 @@
         }
       } else status.textContent = 'Saved';
       document.querySelectorAll('input[name=revision]').forEach(input => {input.value = data.revision;input.defaultValue = data.revision;});
+      window.initialiseActionPeople?.(board);
       if (data.themes) updateThemes(data.themes);
       document.querySelector('[data-board-status]').textContent = data.actions_html !== undefined ? 'Action created and linked.' : 'Saved';
     } catch (error) {status.textContent = error.message;status.setAttribute('role','alert');}

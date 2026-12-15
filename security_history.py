@@ -13,6 +13,8 @@ def register_security_history(app, db, protected, page):
 
     def account_for_request(form=None):
         uid = (request.view_args or {}).get('uid')
+        if request.endpoint == 'action_owner_person':
+            uid = getattr(g, 'action_owner_target_id', None)
         if request.endpoint == 'planning.config' and (request.view_args or {}).get('section') == 'people':
             uid = (request.form if form is None else form).get('id')
         if uid and ObjectId.is_valid(uid):
@@ -30,7 +32,7 @@ def register_security_history(app, db, protected, page):
             return response
         endpoint = request.endpoint
         if endpoint not in ('login', 'logout', 'activate', 'forgot', 'setup', 'register',
-                            'decide', 'account', 'planning.config', 'reporting.settings'):
+                            'decide', 'account', 'planning.config', 'reporting.settings', 'action_owner_person'):
             return response
         try:
             form = request.form
@@ -39,7 +41,8 @@ def register_security_history(app, db, protected, page):
             # Reading a rejected request again must not turn it into a 500.
             form = {}
         action = {'login':'Sign in', 'logout':'Sign out', 'activate':'Activation / recovery redemption',
-                  'forgot':'Recovery requested', 'setup':'Administrator setup', 'register':'Access requested'}.get(endpoint)
+                  'forgot':'Recovery requested', 'setup':'Administrator setup', 'register':'Access requested',
+                  'action_owner_person':'Person requested from action'}.get(endpoint)
         if endpoint == 'decide':
             action = {'approve':'Access approved', 'reissue':'Activation link reissued', 'reset':'Recovery link issued',
                       'decline':'Access declined', 'revoke':'Access revoked', 'promote':'Administrator granted',

@@ -28,7 +28,7 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from hierarchy import Hierarchy, HierarchyError, LABELS
 from reporting import register_reporting
 from planning import register_planning
-from assignments import Assignments
+from assignments import Assignments, normalise_email
 from account_mail import send_account_link
 from security_history import register_security_history
 from navigation import register_navigation, navigation_context
@@ -569,6 +569,51 @@ def create_app(config=None, database=None):
     @protected(admin=True)
     def review():
         return app.extensions['user_management'].render(default_status='pending')
+
+    @app.post('/planning/people/new-owner')
+    @protected
+    def action_owner_person():
+        if g.user.get('role') not in ('admin', 'member'):
+            abort(403)
+        throttle('new-action-person', str(g.user['_id']), 20)
+        name = request.form.get('name', '').strip()
+        try:
+            email = normalise_email(request.form.get('email', ''))
+            if not 1 <= len(name) <= 80 or any(ord(char) < 32 for char in name):
+                raise ValueError('Enter the person’s name using up to 80 characters.')
+        except ValueError as exc:
+            return {'error': str(exc)}, 400
+        fields = {'name': 1, 'email': 1, 'status': 1}
+        person = users.find_one({'email': email}, fields)
+        created = False
+        if not person:
+            person = {'name': name, 'email': email, 'org': '', 'org_id': '',
+                'function_id': '', 'subfunction_id': '', 'status': 'pending', 'role': 'member',
+                'version': 1, 'created': now(), 'updated': now(), 'access_requested_at': now(),
+                'requested_by': str(g.user['_id']), 'request_source': 'action_owner'}
+            try:
+                users.insert_one(person)
+                created = True
+            except DuplicateKeyError:
+                # A concurrent request for the same normalised email wins once.
+                person = users.find_one({'email': email}, fields)
+                if not person:
+                    raise
+        g.action_owner_target_id = str(person['_id'])
+        label = person.get('name') or person['email']
+        if created:
+            message = label + ' added to the account approval and invitation queue and selected as owner.'
+        elif person['status'] == 'active':
+            message = 'Selected existing person: ' + label + '.'
+        elif person['status'] == 'pending':
+            message = label + ' is already awaiting account approval. Selected as owner.'
+        elif person['status'] == 'invited':
+            message = label + ' is already awaiting account activation. Selected as owner.'
+        else:
+            message = label + ' already has an account that needs an administrator’s review. Selected as owner.'
+        return {'created': created, 'person': {'name': label, 'email': person['email'], 'status': person['status']},
+            'message': message, 'review_url': url_for('planning.config', section='people', id=str(person['_id']))
+                if g.user['role'] == 'admin' and person['status'] != 'active' else ''}, 201 if created else 200
 
     @app.post("/review/<uid>")
     @protected(admin=True)

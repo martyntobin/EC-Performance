@@ -1,0 +1,11 @@
+<button type="button" class="action-person-toggle" data-person-open aria-expanded="false" hidden>+ New person</button>
+<fieldset class="action-person-fields" data-person-fields hidden>
+  <legend>New person</legend>
+  <label class="field"><span>Name</span><input type="text" data-person-name maxlength="80" autocomplete="name"></label>
+  <label class="field"><span>Email address</span><input type="email" data-person-email maxlength="254" autocomplete="email"></label>
+  <p class="muted">We’ll check for an existing account first. New people enter the account approval and invitation process.</p>
+  <div class="action-person-buttons"><button type="button" class="secondary" data-person-add>Add person</button><button type="button" class="text-button" data-person-cancel>Cancel</button></div>
+  <p class="alert" role="alert" data-person-error hidden></p>
+</fieldset>
+<p class="action-person-status" role="status" data-person-status hidden></p>
+<a data-person-review target="_blank" rel="noopener" hidden>Review account</a>

@@ -23,7 +23,7 @@
 {{ csrf() }}<input type="hidden" name="ilr_creation_token" value="{{ ilr_action_token(review,card) }}"><input type="hidden" name="status" value="Open">
 {% for key in ['org_id','function_id','subfunction_id'] %}<input type="hidden" name="{{ key }}" value="{{ g.user.get(key,'') }}">{% endfor %}
 <label class="field"><span>Action</span><input name="title" required maxlength="200" value="{{ card.text[:200] }}"></label>
-<label class="field"><span>Owner</span><input name="owner_contact" list="ilr-action-owners" maxlength="254" placeholder="Search name or email" autocomplete="off"></label>
+<div class="action-owner-picker" data-action-owner-picker data-person-url="{{ url_for('action_owner_person') }}"><label class="field"><span>Owner</span><input name="owner_contact" list="ilr-action-owners" maxlength="254" placeholder="Search name or email" autocomplete="off"></label>{% include 'new_action_person.html' %}</div>
 <label class="field"><span>Due date</span><input name="due_date" type="date" required></label>
 <label class="field"><span>Action details (optional)</span><textarea name="description" maxlength="5000" rows="3">{{ card.text }}</textarea></label>
 <small class="muted">Saved actions are visible in the planning workspace.</small>

@@ -6,7 +6,7 @@
   const content = dialog.querySelector('[data-meeting-action-content]');
   const close = dialog.querySelector('[data-meeting-action-close]');
   const status = record.querySelector('[data-meeting-action-status]');
-  let opener, controller, saving = false, actionUrl;
+  let opener, controller, saving = false, personBusy = false, actionUrl;
 
   function announce(message, conflict = false) {
     status.textContent = message;
@@ -31,7 +31,7 @@
   }
   function busy(value) {
     saving = value;
-    close.disabled = value;
+    close.disabled = value || personBusy;
     content.setAttribute('aria-busy', String(value));
     content.querySelectorAll('[data-action-save], [data-action-cancel]').forEach(button => { button.disabled = value; });
     const button = content.querySelector('[data-action-save]');
@@ -54,6 +54,7 @@
     window.initialiseHierarchy?.(form);
     window.initialiseHeadcodes?.(form);
     window.initialiseRailMaps?.(form);
+    window.initialiseActionPeople?.(form);
     form.addEventListener('submit', save);
     const error = doc.querySelector('.alert[role="alert"]');
     if (error) showError(error.textContent.trim());
@@ -134,10 +135,14 @@
       mount(await response.text());
     } catch (error) { if (error.name !== 'AbortError') showError(error.message); }
   });
-  close.addEventListener('click', () => { if (!saving) dialog.close(); });
-  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener('action-person-busy', event => {
+    personBusy = event.detail.busy;
+    close.disabled = saving || personBusy;
+  });
+  close.addEventListener('click', () => { if (!saving && !personBusy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (saving || personBusy) event.preventDefault(); });
   dialog.addEventListener('click', event => {
-    if (event.target !== dialog || saving) return;
+    if (event.target !== dialog || saving || personBusy) return;
     const box = dialog.getBoundingClientRect();
     if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
   });
