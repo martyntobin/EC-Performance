@@ -94,7 +94,7 @@ def test_shared_filters_and_exports_do_not_grant_management_through_snapshots_or
     assert get(client, '/planning/meetings/new?forum_id=' + protected['_id']).status_code == 403
     page = get(client, '/planning/meetings/' + forbidden['_id'])
     assert page.status_code == 200 and forbidden['title'] in page.text
-    for label in ('Save meeting summary', 'Mark as held', 'Add action', 'Change meeting arrangements', 'Cancel meeting'):
+    for label in ('Save meeting notes', 'Mark as held', 'Add action', 'Change meeting arrangements', 'Cancel meeting'):
         assert label not in page.text
     assert get(client, '/planning/meetings/' + forbidden['_id'] + '/create-action').status_code == 403
     for operation in ['minutes', 'agenda', 'remove_agenda', 'status', 'schedule']:
@@ -204,7 +204,7 @@ def test_assigned_read_only_accounts_can_read_but_cannot_manage_or_create_action
     assert configure(admin, db, selected, meeting_manager_ids=[str(person['_id'])]).status_code == 303
     page = get(client, '/planning/meetings/' + row['_id'])
     assert page.status_code == 200
-    for label in ('Save meeting summary', 'Mark as held', 'Add action', 'Change meeting arrangements', 'Cancel meeting'):
+    for label in ('Save meeting notes', 'Mark as held', 'Add action', 'Change meeting arrangements', 'Cancel meeting'):
         assert label not in page.text
     assert '>Meetings</a>' in get(client, '/workspace').text
     assert get(client, '/planning/meetings/new').status_code == 403

@@ -1,0 +1,1 @@
+{% if meeting.get('recording_url') %}<p><a href="{{ meeting.recording_url }}" target="_blank" rel="noopener noreferrer">Open Teams recording <span aria-hidden="true">↗</span></a></p>{% else %}<p class="muted">No recording link added.</p>{% endif %}

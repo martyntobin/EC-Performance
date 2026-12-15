@@ -1,0 +1,5 @@
+{% from 'meeting_macros.html' import governance_gaps, meeting_history with context %}
+<div data-meeting-recording-view>{% include 'meeting_recording_link.html' %}</div>
+<div data-meeting-documents-list>{% include 'meeting_documents_list.html' %}</div>
+<div data-meeting-governance-gaps>{{ governance_gaps(meeting, gaps) }}</div>
+<div data-meeting-history>{{ meeting_history(meeting) }}</div>

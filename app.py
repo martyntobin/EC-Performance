@@ -134,7 +134,12 @@ def create_app(config=None, database=None):
             request.max_content_length = 768 * 1024
             request.max_form_memory_size = 256 * 1024
             request.max_form_parts = 200
-        # Other forms retain their small limit; only feedback processes uploads.
+        if request.method == 'POST' and request.endpoint == 'meetings.upload_documents':
+            from meeting_documents import MAX_REQUEST_BYTES
+            request.max_content_length = MAX_REQUEST_BYTES
+            request.max_form_memory_size = 128 * 1024
+            request.max_form_parts = 30
+        # Other forms retain their small limit; feedback has its own upload routes.
         upload_endpoint = (request.endpoint in ('feedback.submit', 'feedback.track') and app.config.get('FEEDBACK_PUBLIC_ENABLED')) or request.endpoint in ('feedback.review', 'feedback.prepare_reply', 'feedback.manual')
         if request.method == 'POST' and upload_endpoint:
             from feedback_attachments import MAX_REQUEST_BYTES
@@ -772,7 +777,7 @@ def create_app(config=None, database=None):
     register_navigation(app, database)
     recover_feedback_submission = register_feedback(app, database, protected, page, visitor_limit, throttle)
     recover_ilr_submission = register_ilr(app, database, protected, page, visitor_limit)
-    register_meetings(app, database, protected, page)
+    register_meetings(app, database, protected, page, throttle)
     register_planning(app, database, hierarchy, protected, page)
     register_reporting(app, database, protected)
     register_security_history(app, database, protected, page)

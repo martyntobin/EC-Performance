@@ -1,4 +1,4 @@
-<h3>Summary of meeting</h3><p class="prose">{{ meeting.summary or 'Not recorded.' }}</p>
+<h3>Meeting Key Notes</h3><p class="prose">{{ meeting.summary or 'Not recorded.' }}</p>
 <h3>Key topics</h3><ul>{% for topic in meeting.key_topics %}<li>{{ topic }}</li>{% else %}<li>No additional topics recorded.</li>{% endfor %}</ul>
 <h3>Decisions made</h3><p class="prose">{{ meeting.decisions or 'Not recorded.' }}</p>
 <div class="meeting-two-fields"><div><h3>Attendees</h3><p class="prose">{{ meeting.attendees|join('\n') or 'Not recorded.' }}</p></div><div><h3>Apologies</h3><p class="prose">{{ meeting.apologies|join('\n') or 'None recorded.' }}</p></div></div>

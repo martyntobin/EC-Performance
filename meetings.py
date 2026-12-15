@@ -6,18 +6,22 @@ import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from bson import ObjectId
-from flask import Blueprint, abort, flash, g, redirect, request, url_for, send_file
+from flask import Blueprint, abort, flash, g, redirect, request, url_for, send_file, render_template
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from werkzeug.exceptions import Conflict
 
 from scoring import is_closed
 from assignments import normalise_email
+from meeting_documents import (ACCEPT, HELP, MAX_MEETING_FILES, validate_uploads, save_documents,
+    download_document, file_size)
 
 UK = ZoneInfo('Europe/London')
 STATUSES = ('Scheduled', 'Held', 'Confirmed', 'Cancelled')
@@ -31,6 +35,21 @@ def can_manage(user=None):
     """Historical name for access to Meetings; all approved portal users can view."""
     user = user if user is not None else getattr(g, 'user', None)
     return bool(user and user.get('status') == 'active' and user.get('role') in ('admin', 'member', 'viewer'))
+
+
+def recording_url(value):
+    value = value.strip()
+    if not value:
+        return ''
+    try:
+        parsed = urlsplit(value)
+        if (len(value) > 4096 or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+                or parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None or parsed.password is not None):
+            raise ValueError()
+        parsed.port  # Validate a supplied port as well as the host.
+    except ValueError:
+        raise ValueError('Enter a valid HTTPS link to the Teams recording, or leave it blank.')
+    return value
 
 
 def text(form, key, label, maximum=5000, required=False):
@@ -96,10 +115,12 @@ class Meetings:
     def __init__(self, app, db):
         self.app, self.db, self.rows = app, db, db.meetings
         self.signer = URLSafeTimedSerializer(app.secret_key, salt='meeting-creation')
+        self.document_signer = URLSafeTimedSerializer(app.secret_key, salt='meeting-documents')
         self.rows.create_index('reference', unique=True)
         self.rows.create_index([('created_by', 1), ('meeting_date', -1)])
         self.rows.create_index([('forum_id', 1), ('meeting_date', -1)])
         db.planning_records.create_index([('source_meeting_id', 1), ('kind', 1)])
+        db.meeting_attachments.create_index('meeting_id')
 
     def forums_for(self, user=None, managed=False):
         user = user if user is not None else getattr(g, 'user', None)
@@ -164,6 +185,37 @@ class Meetings:
             return identity['id']
         except (BadSignature, KeyError, TypeError):
             raise ValueError('The meeting form expired. Reopen Schedule meeting and try again.')
+
+    def document_token(self, row):
+        return self.document_signer.dumps({'id': uuid.uuid4().hex, 'meeting': row['_id'], 'by': str(g.user['_id'])})
+
+    def upload_documents(self, row, form, files):
+        self.require_forum(row['forum_id'], write=True)
+        try:
+            identity = self.document_signer.loads(form.get('upload_token', ''), max_age=43200)
+            if (identity['meeting'] != row['_id'] or identity['by'] != str(g.user['_id'])
+                    or not re.fullmatch(r'[a-f0-9]{32}', identity['id'])):
+                raise BadSignature('identity')
+        except (BadSignature, KeyError, TypeError):
+            raise ValueError('This upload form expired. Copy unfinished notes before refreshing the meeting.')
+        # A lost response can be retried without inserting the same documents again.
+        if any(item.get('upload_id') == identity['id'] for item in row.get('attachments', [])):
+            return row
+        self.editable(row)
+        try:
+            revision = int(form.get('revision', ''))
+        except (ValueError, TypeError):
+            raise ValueError('Reopen the meeting before uploading documents.')
+        if revision != row['revision']:
+            abort(409)
+        uploads = validate_uploads(files)
+        if not uploads:
+            raise ValueError('Choose at least one document to upload.')
+        if len(row.get('attachments', [])) + len(uploads) > MAX_MEETING_FILES:
+            raise ValueError(f'A meeting can hold up to {MAX_MEETING_FILES} documents.')
+        metadata = save_documents(self.db, row['_id'], identity['id'], uploads, now(), g.user)
+        return self.update(row, revision, {'attachments': row.get('attachments', []) + metadata},
+            'Documents uploaded', ', '.join(item['name'] for item in metadata))
 
     def event(self, action, detail='', before=None, after=None):
         return {'at': now(), 'by': str(g.user['_id']), 'name': g.user['name'], 'action': action,
@@ -334,7 +386,7 @@ class Meetings:
         counter = self.db.planning_counters.find_one_and_update({'_id': 'meeting-reference'}, {'$inc': {'value': 1}},
             upsert=True, return_document=ReturnDocument.AFTER)
         row = {'_id': mid, 'reference': f"MT{counter['value']:04d}", **values, 'status': 'Scheduled', 'revision': 1,
-            'key_topics': [],
+            'key_topics': [], 'recording_url': '', 'attachments': [],
             'actions_reviewed': False, 'confirmed_versions': [], 'pending_actions': [], 'creation_signature': signature,
             'created_by': str(g.user['_id']), 'created': now(), 'updated': now(),
             'history': [self.event('Meeting scheduled', after=values)]}
@@ -409,7 +461,7 @@ class Meetings:
         if not row.get('agenda'):
             missing.append('Agenda missing')
         if not row.get('summary'):
-            missing.append('Discussion summary missing')
+            missing.append('Meeting Key Notes missing')
         if not row.get('attendees'):
             missing.append('Attendees not recorded')
         if not row.get('decisions'):
@@ -448,7 +500,8 @@ class Meetings:
                 if len(row.get('confirmed_versions', [])) >= 20:
                     raise ValueError('This meeting already has 20 confirmed versions. Create a follow-up meeting for further changes.')
                 snapshot = {key: row.get(key) for key in ('title', 'forum_name', 'meeting_date', 'start_time', 'chair_name', 'deputy_name',
-                    'chaired_by', 'agenda', 'summary', 'key_topics', 'decisions', 'attendees', 'apologies', 'period_id')}
+                    'chaired_by', 'agenda', 'summary', 'key_topics', 'decisions', 'attendees', 'apologies', 'period_id',
+                    'recording_url', 'attachments')}
                 snapshot.update(confirmed_at=now(), confirmed_by=g.user['name'], revision=row['revision'],
                     actions=[{'id': a['_id'], 'reference': a['reference'], 'title': a['title'], 'status': a['meeting_status']} for a in self.actions([row])])
                 patch.update(confirmed_at=now(), confirmed_by=g.user['name'],
@@ -463,7 +516,7 @@ class Meetings:
                 raise ValueError('This meeting already has actions. Keep its forum to preserve their governance link.')
             return self.update(row, revision, patch, 'Meeting schedule updated', text(form, 'reason', 'Reason', 1000, True))
         if action == 'minutes':
-            patch = {'summary': text(form, 'summary', 'Summary of meeting', 8000),
+            patch = {'summary': text(form, 'summary', 'Meeting Key Notes', 8000),
                 'key_topics': lines(text(form, 'key_topics', 'Key topics', 6000), 'Key topics', 40) if 'key_topics' in form else row.get('key_topics', []),
                 'decisions': text(form, 'decisions', 'Decisions made', 6000),
                 **self.attendance(form, row), 'actions_reviewed': form.get('actions_reviewed') == 'yes'}
@@ -492,12 +545,13 @@ class Meetings:
         raise ValueError('Choose a valid meeting update.')
 
 
-def register_meetings(app, db, protected, page):
+def register_meetings(app, db, protected, page, throttle):
     service = Meetings(app, db)
     app.extensions['meetings'] = service
     app.context_processor(lambda: {'can_manage_meetings': can_manage(), 'can_edit_meetings': service.can_write(),
         'can_schedule_meetings': service.can_write() and any(f.get('active') for f in service.forums_for(managed=True)),
-        'can_manage_meeting_forum': service.can_write})
+        'can_manage_meeting_forum': service.can_write, 'meeting_file_size': file_size,
+        'meeting_document_accept': ACCEPT, 'meeting_document_help': HELP})
     bp = Blueprint('meetings', __name__)
 
     def private(handler):
@@ -536,6 +590,7 @@ def register_meetings(app, db, protected, page):
             attendance_directory=[{'id': uuid.uuid5(uuid.NAMESPACE_URL, 'meeting-person:' + p['email']).hex, 'name': p['name'], 'email': p['email']} for p in people],
             forum_rosters={f['_id']: service.remembered_roster(f['_id']) for f in forums if f.get('active')} if screen == 'create' else {},
             uk_datetime=lambda value: value.astimezone(UK).strftime('%d %b %Y, %H:%M %Z'),
+            document_upload_token=service.document_token(row) if screen == 'detail' else '',
             **kwargs)
 
     def review_period_filter(period):
@@ -676,6 +731,78 @@ def register_meetings(app, db, protected, page):
             gaps=service.gaps(row), editable=service.can_write(row['forum_id']) and row['status'] not in ('Confirmed', 'Cancelled'),
             values=row, error=error), 400 if error else 200
 
+    resource_conflict = 'This meeting changed while you were editing. Your notes are still on this page. Copy unfinished notes before refreshing the meeting.'
+
+    def resource_error(row, message, status=400):
+        if request.accept_mimetypes.best == 'application/json':
+            return {'error': message, 'conflict': status == 409}, status
+        return render('detail', title=row['title'], meeting=row, actions=service.actions([row]),
+            gaps=service.gaps(row), editable=service.can_write(row['forum_id']) and row['status'] not in ('Confirmed', 'Cancelled'),
+            values=row, error=message), status
+
+    def resource_saved(row, previous_revision, message):
+        if request.accept_mimetypes.best != 'application/json':
+            flash(message)
+            return redirect(url_for('meetings.detail', mid=row['_id'],
+                _anchor='meeting-recording' if request.endpoint == 'meetings.save_recording' else 'meeting-documents'), 303)
+        return {'message': message, 'revision': row['revision'], 'previous_revision': previous_revision,
+            'conflict': row['revision'] != previous_revision + 1, 'recording_url': row.get('recording_url', ''),
+            'upload_token': service.document_token(row), 'html': render_template('meeting_resources_update.html',
+                meeting=row, gaps=service.gaps(row), uk_datetime=lambda value: value.astimezone(UK).strftime('%d %b %Y, %H:%M %Z'))}
+
+    def resource_revision():
+        try:
+            value = int(request.form.get('revision', ''))
+            if value < 1:
+                raise ValueError()
+            return value
+        except (ValueError, TypeError):
+            raise ValueError('Reopen the meeting before saving its recording or documents.')
+
+    @bp.post('/planning/meetings/<mid>/recording')
+    @private
+    def save_recording(mid):
+        row = service.get(mid)
+        service.require_forum(row['forum_id'], write=True)
+        try:
+            service.editable(row)
+            previous = resource_revision()
+            value = recording_url(request.form.get('recording_url', ''))
+            row = service.update(row, previous, {'recording_url': value}, 'Teams recording link updated')
+            return resource_saved(row, previous, 'Teams recording link saved.' if value else 'Teams recording link removed.')
+        except Conflict:
+            return resource_error(row, resource_conflict, 409)
+        except (ValueError, TypeError) as exc:
+            return resource_error(row, str(exc) if isinstance(exc, ValueError) else 'Reopen the meeting before saving the recording link.')
+
+    @bp.post('/planning/meetings/<mid>/attachments')
+    @private
+    def upload_documents(mid):
+        row = service.get(mid)
+        service.require_forum(row['forum_id'], write=True)
+        throttle('meeting-document-upload', str(g.user['_id']), 20)
+        try:
+            previous = resource_revision()
+            row = service.upload_documents(row, request.form, request.files.getlist('attachments'))
+            return resource_saved(row, previous, 'Documents uploaded to the meeting.')
+        except Conflict:
+            return resource_error(row, resource_conflict, 409)
+        except (ValueError, TypeError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else 'Reopen the meeting before uploading documents.'
+            return resource_error(row, message)
+
+    @bp.get('/planning/meetings/<mid>/attachments/<aid>')
+    @private
+    def attachment(mid, aid):
+        return download_document(db, service.get(mid), aid)
+
+    @bp.errorhandler(413)
+    def documents_too_large(error):
+        message = 'The documents exceed the upload limit. Choose up to 5 files, 10 MB each and 20 MB total.'
+        if request.accept_mimetypes.best == 'application/json':
+            return {'error': message}, 413
+        return page('problem', title='Documents too large', message=message), 413
+
     def report_data():
         pid = request.args.get('period_id')
         day = now().astimezone(UK).date().isoformat()
@@ -718,7 +845,8 @@ def register_meetings(app, db, protected, page):
         book.remove(book.active)
         sheets = {
             'Meeting outcomes': [['Review period', 'Reference', 'Forum', 'Title', 'Meeting date', 'Status', 'Chair',
-                'Summary of meeting', 'Key topics', 'Decisions made', 'Attendees', 'Apologies', 'Governance gaps', 'Agenda item count', 'Action references']],
+                'Meeting Key Notes', 'Key topics', 'Decisions made', 'Attendees', 'Apologies', 'Governance gaps', 'Agenda item count', 'Action references',
+                'Teams recording link', 'Documents & attachments']],
             'Actions': [['Period', 'Reference', 'Meeting', 'Title', 'Owner', 'Due date', 'Current status', 'Completed at (UTC)', 'Carried forward']],
             'Governance summary': [['Period', 'Meetings scheduled', 'Held', 'Minutes confirmed', 'Cancelled', 'Open actions now', 'Late actions now', 'Actions completed in period', 'Generated at (UTC)']],
             'Agenda discussions': [['Period', 'Meeting', 'Forum', 'Meeting date', 'Item', 'Key topic', 'Agenda title', 'Presenter', 'Discussion', 'Outcome / decision']],
@@ -729,7 +857,8 @@ def register_meetings(app, db, protected, page):
                 '\n'.join(dict.fromkeys(row['key_topics'] + [item['title'] for item in row['agenda'] if item['key_topic']])), row['decisions'],
                 '\n'.join(row['attendees']), '\n'.join(row['apologies']), '\n'.join(row['gaps']),
                 len(row['agenda']),
-                ', '.join(a['reference'] for a in row['report_actions'])])
+                ', '.join(a['reference'] for a in row['report_actions']), row.get('recording_url', ''),
+                '\n'.join(item['name'] for item in row.get('attachments', []))])
             for index, item in enumerate(row['agenda'], 1):
                 sheets['Agenda discussions'].append([period['name'], row['reference'], row['forum_name'], row['meeting_date'], index,
                     'Yes' if item['key_topic'] else 'No', item['title'], item['presenter'], item['discussion'], item['outcome']])
