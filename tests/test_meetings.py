@@ -1,5 +1,8 @@
 import io
+import html
+import json
 import re
+import uuid
 from datetime import datetime, timezone
 
 import pytest
@@ -41,6 +44,15 @@ def minutes(client, db, row, **values):
     return change(client, db, row, operation='minutes', summary='Resources and deliverables reviewed.',
         key_topics='Resource resilience\nRecovery', decisions='Review the contingency plan before next week.',
         attendees='Reviewer\nFixture delegate', apologies='Deputy fixture', quorum='Quorate', actions_reviewed='yes', **values)
+
+
+def checkbox_attendance(people, attended=(), apologies=(), fid=None):
+    return {'attendance_submitted': 'yes', 'attendance_person': [json.dumps(p) for p in people],
+        'attendee': list(attended), 'apology': list(apologies), **({'attendance_forum': fid} if fid else {})}
+
+
+def roster_person(name, email=''):
+    return {'id': uuid.uuid4().hex, 'name': name, 'email': email}
 
 
 def add_action(client, db, row, **values):
@@ -303,3 +315,165 @@ def test_completed_deliverables_from_earlier_meetings_are_reported_in_completion
     response = get(client, '/planning/meetings/report?period_id=' + period['_id'])
     assert response.status_code == 200
     assert 'Deliverables completed in period' in response.text and action['title'] in response.text
+
+
+def test_simplified_meeting_form_and_two_tabs_keep_forums_in_settings(env):
+    app, db = env
+    client = owner(app)
+    selected = forum(client, db)
+    page = get(client, '/planning/meetings')
+    nav = re.search(r'<nav class="meeting-tabs".*?</nav>', page.text, re.S)[0]
+    assert '>Scheduled</a>' in nav and '>Past</a>' in nav
+    assert '>Forums</a>' not in nav and '>Period report</a>' not in nav
+    assert '>Period report</a>' in page.text
+    create = get(client, '/planning/meetings/new?forum_id=' + selected['_id'])
+    for label in ('Review period', 'Meeting date', 'Chair', 'Attendees and apologies', 'Agenda', 'Summary of meeting', 'Decisions made'):
+        assert label in create.text
+    for field in ('quorum', 'start_time', 'duration', 'location', 'deputy_contact', 'chaired_by'):
+        assert 'name="' + field + '"' not in create.text
+    assert '<textarea name="attendees"' not in create.text and '<textarea name="apologies"' not in create.text
+    assert 'type="checkbox" name="attendee"' in create.text
+    assert 'Quoracy' not in create.text
+    assert '<th>Chair</th>' in get(client, '/planning/settings/forum').text
+
+
+def test_checkbox_attendance_reloads_remembers_people_per_forum_and_clears_new_ticks(env):
+    app, db = env
+    client = owner(app)
+    row, _ = schedule(client, db)
+    people = [roster_person('Wrong directory name', ADMIN), roster_person('Fixture guest'), roster_person('Another guest')]
+    response, row = change(client, db, row, operation='minutes', summary='Reviewed coverage', decisions='Continue',
+        actions_reviewed='yes', **checkbox_attendance(people, [people[0]['id'], people[1]['id']], [people[2]['id']]))
+    assert response.status_code == 303, response.text
+    assert row['attendees'] == ['Reviewer', 'Fixture guest'] and row['apologies'] == ['Another guest']
+    assert row['attendance_roster'][0]['name'] == 'Reviewer'
+    page = get(client, '/planning/meetings/' + row['_id'])
+    assert re.search(r'name="attendee" value="' + people[1]['id'] + '" checked', page.text)
+    assert re.search(r'name="apology" value="' + people[2]['id'] + '" checked', page.text)
+    create = get(client, '/planning/meetings/new?forum_id=' + row['forum_id'])
+    assert 'Fixture guest' in create.text and 'Another guest' in create.text
+    assert not re.search(r'name="(?:attendee|apology)"[^>]* checked', create.text)
+    # Unrelated records never become this owner's remembered roster.
+    other = {**row, '_id': uuid.uuid4().hex, 'reference': 'OTHER', 'created_by': 'someone-else',
+        'created': datetime(2099, 1, 1, tzinfo=timezone.utc), 'attendance_roster': [roster_person('Private other owner')]}
+    db.meetings.insert_one(other)
+    assert 'Private other owner' not in get(client, '/planning/meetings/new?forum_id=' + row['forum_id']).text
+    next_row, data = schedule(client, db, db.planning_lookups.find_one({'_id': row['forum_id']}),
+        **checkbox_attendance(row['attendance_roster'], fid=row['forum_id']))
+    assert next_row['attendees'] == [] and next_row['apologies'] == []
+    assert next_row['attendance_roster'] == row['attendance_roster']
+    assert post(client, '/planning/meetings/new', data).status_code == 303
+    another = forum(client, db, name='Separate forum')
+    other_page = get(client, '/planning/meetings/new?forum_id=' + another['_id'])
+    displayed_people = [json.loads(html.unescape(value))['name'] for value in
+        re.findall(r'name="attendance_person" value="([^"]+)"', other_page.text)]
+    assert 'Fixture guest' not in displayed_people
+
+
+def test_checkbox_attendance_rejects_overlap_unknown_ticks_duplicates_and_invalid_people(env):
+    app, db = env
+    client = owner(app)
+    row, _ = schedule(client, db)
+    person = roster_person('Fixture attendee')
+    invalid = [checkbox_attendance([person], [person['id']], [person['id']]),
+        checkbox_attendance([person], [uuid.uuid4().hex]),
+        checkbox_attendance([person, {**person, 'id': uuid.uuid4().hex}]),
+        checkbox_attendance([person, person]), checkbox_attendance([roster_person('A\nB')]),
+        checkbox_attendance([roster_person('X' * 201)]),
+        checkbox_attendance([roster_person('Person ' + str(n)) for n in range(81)]),
+        {'attendance_submitted': 'yes', 'attendance_person': ['not json']},
+        {'attendance_submitted': 'yes', 'attendance_person': ['[]']},
+        {'attendance_submitted': 'yes', 'attendance_person': [json.dumps({**person, 'email': 'invalid address'})]}]
+    for data in invalid:
+        response, unchanged = change(client, db, row, operation='minutes', **data)
+        assert response.status_code == 400, response.text
+        assert unchanged['revision'] == row['revision']
+    # Removing someone is explicit and persists, including a deliberately empty list.
+    response, saved = change(client, db, row, operation='minutes', **checkbox_attendance([]))
+    assert response.status_code == 303 and saved['attendance_roster'] == []
+
+
+def test_legacy_attendance_and_quoracy_records_remain_readable_without_quoracy_controls(env):
+    app, db = env
+    client = owner(app)
+    row, _ = schedule(client, db)
+    db.meetings.update_one({'_id': row['_id']}, {'$set': {'attendees': ['Legacy guest'], 'apologies': ['Absent guest'],
+        'quorum': 'Not quorate', 'summary': 'Reviewed', 'decisions': 'Continue', 'actions_reviewed': True},
+        '$unset': {'attendance_roster': '', 'attendee_ids': '', 'apology_ids': ''}})
+    page = get(client, '/planning/meetings/' + row['_id'])
+    assert 'Attended · Legacy guest' in page.text and 'Apology · Absent guest' in page.text
+    assert 'Quoracy' not in page.text and 'Not quorate' not in page.text
+    row = db.meetings.find_one({'_id': row['_id']})
+    response, row = change(client, db, row, operation='status', status='Held')
+    assert response.status_code == 303
+    response, row = change(client, db, row, operation='status', status='Confirmed')
+    assert response.status_code == 303 and row['attendees'] == ['Legacy guest']
+    assert 'quorum' not in row['confirmed_versions'][0]
+    book = load_workbook(io.BytesIO(get(client, '/planning/meetings/report.xlsx?period_id=' + row['period_id']).data))
+    assert 'Quoracy' not in [cell.value for cell in book['Meeting outcomes'][1]]
+    assert 'Legacy guest' in [cell.value for cell in book['Meeting outcomes'][2]]
+
+
+def test_explicit_review_period_controls_filter_and_report_independently_of_meeting_date(env):
+    app, db = env
+    client = owner(app)
+    selected = forum(client, db)
+    period = db.planning_periods.find_one({'start': {'$lte': '2026-10-01'}, 'end': {'$gte': '2026-10-01'}})
+    row, _ = schedule(client, db, selected, meeting_date='2026-12-10', period_id=period['_id'],
+        summary='Reviewing an earlier period', decisions='Proceed')
+    assert row['period_id'] == period['_id'] and row['start_time'] == '10:00'
+    assert row['summary'] == 'Reviewing an earlier period'
+    report = get(client, '/planning/meetings/report?period_id=' + period['_id'])
+    assert row['title'] in report.text
+    listing = get(client, '/planning/meetings?view=past&period_id=' + period['_id'] + '&q=' + row['reference'])
+    assert row['title'] in listing.text
+    actual_period = db.planning_periods.find_one({'start': {'$lte': row['meeting_date']}, 'end': {'$gte': row['meeting_date']}})
+    assert row['title'] not in get(client, '/planning/meetings/report?period_id=' + actual_period['_id']).text
+    response, unchanged = change(client, db, row, operation='schedule', forum_id=selected['_id'],
+        meeting_date='2026-12-10', period_id='unknown', reason='Attempted change')
+    assert response.status_code == 400 and unchanged['period_id'] == period['_id']
+    # A deputy can be the actual chair without changing the forum's leadership settings.
+    response, row = change(client, db, row, operation='schedule', forum_id=selected['_id'],
+        meeting_date='2026-12-11', chair_contact=selected['deputy_email'], reason='Deputy chairs this meeting')
+    assert response.status_code == 303 and row['chair_email'] == selected['deputy_email']
+    assert row['period_id'] == period['_id']
+    assert db.planning_lookups.find_one({'_id': selected['_id']})['chair_email'] == ADMIN
+
+
+def test_scheduled_and_past_partition_all_meetings_by_uk_day_and_preserve_filters(env, monkeypatch):
+    app, db = env
+    monkeypatch.setattr('meetings.now', lambda: datetime(2026, 12, 15, 12, tzinfo=timezone.utc))
+    client = owner(app)
+    selected = forum(client, db)
+    past, _ = schedule(client, db, selected, meeting_date='2026-12-14', title='Past unminuted meeting')
+    today, _ = schedule(client, db, selected, meeting_date='2026-12-15', title='Today meeting')
+    future, _ = schedule(client, db, selected, meeting_date='2026-12-20', title='Future meeting')
+    cancelled, _ = schedule(client, db, selected, meeting_date='2026-12-21', title='Cancelled future meeting')
+    change(client, db, cancelled, operation='status', status='Cancelled', reason='No longer needed')
+    scheduled = get(client, '/planning/meetings')
+    assert today['title'] in scheduled.text and future['title'] in scheduled.text
+    assert past['title'] not in scheduled.text and cancelled['title'] not in scheduled.text
+    history = get(client, '/planning/meetings?view=past')
+    assert past['title'] in history.text and cancelled['title'] in history.text
+    assert today['title'] not in history.text and future['title'] not in history.text
+    assert 'name="view" value="past"' in history.text
+    assert 'view=past' in history.text
+    assert get(client, '/planning/meetings?view=unknown').status_code == 400
+
+
+def test_date_only_scheduling_retains_checkbox_people_and_rejects_wrong_forum_roster(env):
+    app, db = env
+    client = owner(app)
+    selected = forum(client, db)
+    person = roster_person('Fixture guest')
+    page = get(client, '/planning/meetings/new')
+    period = db.planning_periods.find_one({'start': {'$lte': '2026-12-10'}, 'end': {'$gte': '2026-12-10'}})
+    data = {'creation_token': hidden(page, 'creation_token'), 'forum_id': selected['_id'],
+        'period_id': period['_id'], 'meeting_date': '2026-12-10', 'chair_contact': ADMIN,
+        'agenda': 'Review actions', **checkbox_attendance([person], [person['id']], fid=selected['_id'])}
+    response = post(client, '/planning/meetings/new', {**data, 'attendance_forum': 'wrong-forum'})
+    assert response.status_code == 400 and db.meetings.count_documents({}) == 0
+    response = post(client, '/planning/meetings/new', data)
+    assert response.status_code == 303, response.text
+    row = db.meetings.find_one({})
+    assert row['attendees'] == ['Fixture guest'] and row['period_id'] == period['_id']

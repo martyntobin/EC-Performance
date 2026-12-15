@@ -1,0 +1,25 @@
+<fieldset class="meeting-attendance" data-meeting-attendance>
+  <legend>Attendees and apologies</legend>
+  <p class="muted">Tick who attended or sent apologies. The names are remembered for the next meeting of this forum; attendance ticks start blank.</p>
+  <input type="hidden" name="attendance_submitted" value="yes">
+  {% if meeting_screen=='create' %}<input type="hidden" name="attendance_forum" value="{{ values.get('forum_id','') }}">{% endif %}
+  <div class="meeting-attendance-head" aria-hidden="true"><span>Person</span><span>Attended</span><span>Apology</span><span></span></div>
+  <div data-attendance-list>
+    {% for person in attendance_people %}
+    <div class="meeting-attendance-row" data-attendance-person data-person-id="{{ person.id }}" data-person-name="{{ person.name }}" data-person-email="{{ person.email }}">
+      <input type="hidden" name="attendance_person" value="{{ person|tojson|forceescape }}">
+      <div class="meeting-attendance-name"><strong data-person-name-text>{{ person.name }}</strong><small data-person-email-text>{{ person.email }}</small></div>
+      <label class="meeting-attendance-tick"><input type="checkbox" name="attendee" value="{{ person.id }}" {% if person.id in attended_ids %}checked{% endif %}><span class="meeting-sr-only" data-attended-label>Attended · {{ person.name }}</span></label>
+      <label class="meeting-attendance-tick"><input type="checkbox" name="apology" value="{{ person.id }}" {% if person.id in apology_ids %}checked{% endif %}><span class="meeting-sr-only" data-apology-label>Apology · {{ person.name }}</span></label>
+      <button class="meeting-person-remove" type="button" data-remove-person aria-label="Remove {{ person.name }} from this meeting’s list">Remove</button>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted" data-attendance-empty {% if attendance_people %}hidden{% endif %}>Add people below, or choose a forum to use its previous list.</p>
+  <div class="meeting-attendance-add"><label class="field"><span>Add person</span><input type="text" maxlength="200" list="meeting-attendance-directory" data-attendance-add-input placeholder="Find a person or enter a guest’s name"></label><button class="secondary" type="button" data-add-person>Add person</button></div>
+  <datalist id="meeting-attendance-directory">{% for person in attendance_directory %}<option value="{{ person.email }}">{{ person.name }}</option>{% endfor %}</datalist>
+  <p class="meeting-attendance-error" role="alert" data-attendance-error hidden></p>
+  <script type="application/json" data-attendance-directory>{{ attendance_directory|tojson }}</script>
+  {% if meeting_screen=='create' %}<script type="application/json" data-attendance-rosters>{{ forum_rosters|tojson }}</script>{% endif %}
+  <template data-attendance-row-template><div class="meeting-attendance-row" data-attendance-person><input type="hidden" name="attendance_person"><div class="meeting-attendance-name"><strong data-person-name-text></strong><small data-person-email-text></small></div><label class="meeting-attendance-tick"><input type="checkbox" name="attendee"><span class="meeting-sr-only" data-attended-label></span></label><label class="meeting-attendance-tick"><input type="checkbox" name="apology"><span class="meeting-sr-only" data-apology-label></span></label><button class="meeting-person-remove" type="button" data-remove-person>Remove</button></div></template>
+</fieldset>

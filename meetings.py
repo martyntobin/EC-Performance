@@ -16,10 +16,10 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from scoring import is_closed
+from assignments import normalise_email
 
 UK = ZoneInfo('Europe/London')
 STATUSES = ('Scheduled', 'Held', 'Confirmed', 'Cancelled')
-QUORUM = ('Not recorded', 'Quorate', 'Not quorate', 'Not required')
 
 
 def now():
@@ -145,29 +145,105 @@ class Meetings:
         if not forum or not forum.get('active') and (not old or old['forum_id'] != fid):
             raise ValueError('Select an active forum.')
         day = text(form, 'meeting_date', 'Meeting date', 10, True)
-        clock = text(form, 'start_time', 'Start time', 5, True)
+        clock = form.get('start_time', (old or {}).get('start_time', '00:00'))
         starts = local_start(day, clock)
         try:
-            duration = int(form.get('duration', '60'))
+            duration = int(form.get('duration', (old or {}).get('duration', 60)))
             if not 5 <= duration <= 720:
                 raise ValueError()
         except (ValueError, TypeError):
             raise ValueError('Duration must be between 5 and 720 minutes.')
-        period = self.db.planning_periods.find_one({'start': {'$lte': day}, 'end': {'$gte': day}})
+        pid = form.get('period_id', (old or {}).get('period_id'))
+        period = self.db.planning_periods.find_one({'_id': pid}) if pid or 'period_id' in form else self.db.planning_periods.find_one({'start': {'$lte': day}, 'end': {'$gte': day}})
         if not period:
-            raise ValueError('Add the railway reporting period covering this date in Settings first.')
+            raise ValueError('Select a valid review period from the railway calendar in Settings.')
         values = dict(form)
-        for role in ('chair', 'deputy'):
-            if role + '_contact' not in values and role + '_id' not in values:
-                values[role + '_contact'] = (old or forum).get(role + '_email', '')
-        leaders = leadership(values, self.app.extensions['assignments'], self.db.users)
-        chaired_by = form.get('chaired_by', 'chair')
-        if chaired_by not in ('chair', 'deputy'):
-            raise ValueError('Choose Chair or Deputy as the person chairing this meeting.')
-        return {'forum_id': fid, 'forum_name': forum['name'], 'title': text(form, 'title', 'Meeting title', 200) or forum['name'] + ' meeting',
+        if 'chair_contact' not in values and 'chair_id' not in values:
+            values['chair_contact'] = (old or forum).get((old or {}).get('chaired_by', 'chair') + '_email', '')
+        leaders = self.app.extensions['assignments'].resolve(values, 'chair_id')
+        person = self.db.users.find_one({'email': leaders['chair_email']}, {'name': 1}) if leaders['chair_email'] else None
+        leaders['chair_name'] = person['name'] if person else leaders['chair_email']
+        # Forum deputies stay in Settings. The meeting's Chair is whoever actually chairs it.
+        leaders.update({'deputy' + suffix: (old or forum).get('deputy' + suffix, '') for suffix in ('_id', '_email', '_name')})
+        return {'forum_id': fid, 'forum_name': forum['name'], 'title': text(form, 'title', 'Meeting title', 200) or (old or {}).get('title') or forum['name'] + ' meeting',
                 'meeting_date': day, 'start_time': clock, 'starts_at': starts, 'duration': duration,
-                'location': text(form, 'location', 'Location / joining information', 500), 'period_id': period['_id'],
-                'chaired_by': chaired_by, **leaders}
+                'location': text(form, 'location', 'Location / joining information', 500) if 'location' in form else (old or {}).get('location', ''),
+                'period_id': period['_id'], 'chaired_by': 'chair', **leaders}
+
+    def roster(self, row):
+        """Read old name-only records without rewriting their attendance or history."""
+        if 'attendance_roster' in row:
+            return row['attendance_roster']
+        result = []
+        for name in row.get('attendees', []) + row.get('apologies', []):
+            if not any(p['name'].casefold() == name.casefold() for p in result):
+                result.append({'id': uuid.uuid5(uuid.NAMESPACE_URL, 'meeting-person:' + name.casefold()).hex, 'name': name, 'email': ''})
+        for role in ('chair', 'deputy'):
+            email = row.get(role + '_email', '')
+            if not email:
+                continue
+            person = self.db.users.find_one({'email': email}, {'name': 1})
+            name = person['name'] if person else row.get(role + '_name') or email
+            match = next((p for p in result if p['email'] == email or not p['email'] and p['name'].casefold() == name.casefold()), None)
+            if match:
+                match['email'] = email
+            else:
+                result.append({'id': uuid.uuid5(uuid.NAMESPACE_URL, 'meeting-person:' + email).hex, 'name': name, 'email': email})
+        return result[:80]
+
+    def remembered_roster(self, fid):
+        previous = self.rows.find_one({'forum_id': fid, 'status': {'$ne': 'Cancelled'}, **self.scope()}, sort=[('created', -1), ('_id', -1)])
+        if previous:
+            return self.roster(previous)
+        forum = self.db.planning_lookups.find_one({'_id': fid, 'kind': 'forum'}) or {}
+        return self.roster(forum)
+
+    def attendance(self, form, old=None, fid=None):
+        old = old or {}
+        if form.get('attendance_submitted') != 'yes':
+            # Preserve already-open older forms and historical name-only records.
+            attendees = lines(text(form, 'attendees', 'Attendees', 16000), 'Attendees') if 'attendees' in form else old.get('attendees', [])
+            apologies = lines(text(form, 'apologies', 'Apologies', 16000), 'Apologies') if 'apologies' in form else old.get('apologies', [])
+            if {p.casefold() for p in attendees} & {p.casefold() for p in apologies}:
+                raise ValueError('A person cannot be both an attendee and an apology.')
+            seed = {**old, 'attendees': attendees, 'apologies': apologies}
+            if 'attendees' in form or 'apologies' in form:
+                seed.pop('attendance_roster', None)
+            roster = self.roster(seed) if old or attendees or apologies else self.remembered_roster(fid)
+            return {'attendance_roster': roster, 'attendees': attendees, 'apologies': apologies,
+                'attendee_ids': [p['id'] for p in roster if p['name'] in attendees],
+                'apology_ids': [p['id'] for p in roster if p['name'] in apologies]}
+        if fid and form.get('attendance_forum') != fid:
+            raise ValueError('Select the forum to load its remembered attendees before saving.')
+        encoded = form.getlist('attendance_person')
+        if len(encoded) > 80:
+            raise ValueError('A meeting can have up to 80 people on its attendance list.')
+        roster, ids = [], set()
+        for value in encoded:
+            try:
+                person = json.loads(value)
+                pid, name, email = person['id'], person['name'].strip(), person.get('email', '').strip()
+                if not isinstance(pid, str) or not re.fullmatch(r'[a-f0-9]{32}', pid) or not name or len(name) > 200 or '\n' in name or '\r' in name:
+                    raise ValueError()
+                email = normalise_email(email) if email else ''
+            except (ValueError, TypeError, KeyError, AttributeError):
+                raise ValueError('Choose valid people for the attendance list, with names up to 200 characters.')
+            known = self.db.users.find_one({'email': email}, {'name': 1}) if email else None
+            if known:
+                name = known['name']
+            if pid in ids or any((email and email == p['email']) or (not email or not p['email']) and name.casefold() == p['name'].casefold() for p in roster):
+                raise ValueError('Each person must appear only once on the attendance list.')
+            roster.append({'id': pid, 'name': name, 'email': email})
+            ids.add(pid)
+        attended, apologies = set(form.getlist('attendee')), set(form.getlist('apology'))
+        if not (attended | apologies) <= ids:
+            raise ValueError('Attendance ticks must match people on this meeting’s list.')
+        if attended & apologies:
+            raise ValueError('A person cannot be both an attendee and an apology.')
+        return {'attendance_roster': roster, 'attendees': [p['name'] for p in roster if p['id'] in attended],
+                'apologies': [p['name'] for p in roster if p['id'] in apologies],
+                'attendee_ids': [p['id'] for p in roster if p['id'] in attended],
+                'apology_ids': [p['id'] for p in roster if p['id'] in apologies]}
 
     def create(self, form):
         mid = self.identity(form.get('creation_token', ''))
@@ -176,6 +252,8 @@ class Meetings:
         values['agenda'] = [{'id': uuid.uuid5(uuid.NAMESPACE_URL, mid + '/' + str(i)).hex,
             'title': title, 'presenter': '', 'discussion': '', 'outcome': '', 'key_topic': False}
             for i, title in enumerate(titles)]
+        values.update(self.attendance(form, fid=values['forum_id']),
+            summary=text(form, 'summary', 'Summary of meeting', 8000), decisions=text(form, 'decisions', 'Decisions made', 6000))
         signature = hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
         existing = self.rows.find_one({'_id': mid, **self.scope()})
         if existing:
@@ -185,7 +263,7 @@ class Meetings:
         counter = self.db.planning_counters.find_one_and_update({'_id': 'meeting-reference'}, {'$inc': {'value': 1}},
             upsert=True, return_document=ReturnDocument.AFTER)
         row = {'_id': mid, 'reference': f"MT{counter['value']:04d}", **values, 'status': 'Scheduled', 'revision': 1,
-            'summary': '', 'key_topics': [], 'decisions': '', 'attendees': [], 'apologies': [], 'quorum': 'Not recorded',
+            'key_topics': [],
             'actions_reviewed': False, 'confirmed_versions': [], 'pending_actions': [], 'creation_signature': signature,
             'created_by': str(g.user['_id']), 'created': now(), 'updated': now(),
             'history': [self.event('Meeting scheduled', after=values)]}
@@ -230,10 +308,6 @@ class Meetings:
             missing.append('Decisions not recorded')
         if not row.get('actions_reviewed'):
             missing.append('Actions not reviewed')
-        if row.get('quorum') == 'Not recorded':
-            missing.append('Quoracy not recorded')
-        elif row.get('quorum') == 'Not quorate':
-            missing.append('Meeting was not quorate')
         return missing
 
     def change(self, row, form):
@@ -259,13 +333,13 @@ class Meetings:
             if target == 'Confirmed':
                 if row['status'] != 'Held':
                     raise ValueError('Mark the meeting as held before confirming its minutes.')
-                required = [issue for issue in self.gaps(row) if issue not in ('Quoracy not recorded', 'Meeting was not quorate')]
+                required = self.gaps(row)
                 if required:
                     raise ValueError('Complete the record before confirming: ' + '; '.join(required) + '.')
                 if len(row.get('confirmed_versions', [])) >= 20:
                     raise ValueError('This meeting already has 20 confirmed versions. Create a follow-up meeting for further changes.')
-                snapshot = {key: row[key] for key in ('title', 'forum_name', 'meeting_date', 'start_time', 'chair_name', 'deputy_name',
-                    'chaired_by', 'agenda', 'summary', 'key_topics', 'decisions', 'attendees', 'apologies', 'quorum')}
+                snapshot = {key: row.get(key) for key in ('title', 'forum_name', 'meeting_date', 'start_time', 'chair_name', 'deputy_name',
+                    'chaired_by', 'agenda', 'summary', 'key_topics', 'decisions', 'attendees', 'apologies', 'period_id')}
                 snapshot.update(confirmed_at=now(), confirmed_by=g.user['name'], revision=row['revision'],
                     actions=[{'id': a['_id'], 'reference': a['reference'], 'title': a['title'], 'status': a['meeting_status']} for a in self.actions([row])])
                 patch.update(confirmed_at=now(), confirmed_by=g.user['name'],
@@ -280,17 +354,10 @@ class Meetings:
                 raise ValueError('This meeting already has actions. Keep its forum to preserve their governance link.')
             return self.update(row, revision, patch, 'Meeting schedule updated', text(form, 'reason', 'Reason', 1000, True))
         if action == 'minutes':
-            attendees = lines(text(form, 'attendees', 'Attendees', 6000), 'Attendees')
-            apologies = lines(text(form, 'apologies', 'Apologies', 6000), 'Apologies')
-            if {name.casefold() for name in attendees} & {name.casefold() for name in apologies}:
-                raise ValueError('A person cannot be both an attendee and an apology.')
-            quorum = form.get('quorum', 'Not recorded')
-            if quorum not in QUORUM:
-                raise ValueError('Select a valid quoracy status.')
-            patch = {'summary': text(form, 'summary', 'Meeting discussion summary', 8000),
-                'key_topics': lines(text(form, 'key_topics', 'Key topics', 6000), 'Key topics', 40),
-                'decisions': text(form, 'decisions', 'Decisions / outcomes', 6000), 'attendees': attendees,
-                'apologies': apologies, 'quorum': quorum, 'actions_reviewed': form.get('actions_reviewed') == 'yes'}
+            patch = {'summary': text(form, 'summary', 'Summary of meeting', 8000),
+                'key_topics': lines(text(form, 'key_topics', 'Key topics', 6000), 'Key topics', 40) if 'key_topics' in form else row.get('key_topics', []),
+                'decisions': text(form, 'decisions', 'Decisions made', 6000),
+                **self.attendance(form, row), 'actions_reviewed': form.get('actions_reviewed') == 'yes'}
             return self.update(row, revision, patch, 'Meeting minutes updated')
         if action == 'agenda':
             identity = form.get('item_id', '')
@@ -333,16 +400,45 @@ def register_meetings(app, db, protected, page):
 
     def render(screen, **kwargs):
         people = list(db.users.find({'status': {'$in': ['active', 'invited', 'pending']}}, {'name': 1, 'email': 1}).sort('name', 1))
+        forums = list(db.planning_lookups.find({'kind': 'forum'}).sort('name', 1))
+        periods = list(db.planning_periods.find().sort('start', -1))
+        row = kwargs.get('meeting', {})
+        selected = kwargs.get('values', {}).get('forum_id', '')
+        roster = service.roster(row) if row else service.remembered_roster(selected) if selected else []
+        attendance = {'attendance_roster': roster,
+            'attendee_ids': row.get('attendee_ids', [p['id'] for p in roster if p['name'] in row.get('attendees', [])]),
+            'apology_ids': row.get('apology_ids', [p['id'] for p in roster if p['name'] in row.get('apologies', [])])}
+        if request.method == 'POST' and request.form.get('attendance_submitted') == 'yes':
+            try:
+                attendance = service.attendance(request.form, row)
+            except ValueError:
+                pass
+        today = now().astimezone(UK).date().isoformat()
+        kwargs.setdefault('meeting_tab', 'scheduled' if screen == 'create' or row.get('status') == 'Scheduled' and row.get('meeting_date', '') >= today else 'past')
         return page('meetings', meeting_screen=screen, title=kwargs.pop('title', 'Meetings'),
-            meeting_statuses=STATUSES, quorum_options=QUORUM, people=people,
-            forums=list(db.planning_lookups.find({'kind': 'forum'}).sort('name', 1)),
-            periods=list(db.planning_periods.find().sort('start', -1)), uk_datetime=lambda value: value.astimezone(UK).strftime('%d %b %Y, %H:%M %Z'),
+            meeting_statuses=STATUSES, people=people, forums=forums, periods=periods,
+            period_name=lambda pid: next((p['name'] for p in periods if p['_id'] == pid), 'Not recorded'),
+            attendance_people=attendance['attendance_roster'], attended_ids=attendance['attendee_ids'], apology_ids=attendance['apology_ids'],
+            attendance_directory=[{'id': uuid.uuid5(uuid.NAMESPACE_URL, 'meeting-person:' + p['email']).hex, 'name': p['name'], 'email': p['email']} for p in people],
+            forum_rosters={f['_id']: service.remembered_roster(f['_id']) for f in forums if f.get('active')} if screen == 'create' else {},
+            uk_datetime=lambda value: value.astimezone(UK).strftime('%d %b %Y, %H:%M %Z'),
             **kwargs)
+
+    def review_period_filter(period):
+        # Earlier records already have the date-derived period; older missing fields still work.
+        return {'$or': [{'period_id': period['_id']}, {'period_id': {'$exists': False},
+            'meeting_date': {'$gte': period['start'], '$lte': period['end']}}]}
 
     @bp.get('/planning/meetings')
     @private
     def index():
         criteria = service.scope()
+        tab = request.args.get('view', 'scheduled')
+        if tab not in ('scheduled', 'past'):
+            abort(400)
+        today = now().astimezone(UK).date().isoformat()
+        upcoming = {'status': 'Scheduled', 'meeting_date': {'$gte': today}}
+        criteria['$and'] = [upcoming if tab == 'scheduled' else {'$nor': [upcoming]}]
         if request.args.get('forum_id'):
             criteria['forum_id'] = request.args['forum_id']
         status = request.args.get('status', '')
@@ -354,19 +450,19 @@ def register_meetings(app, db, protected, page):
             period = db.planning_periods.find_one({'_id': request.args['period_id']})
             if not period:
                 abort(400)
-            criteria['meeting_date'] = {'$gte': period['start'], '$lte': period['end']}
+            criteria['$and'].append(review_period_filter(period))
         term = request.args.get('q', '').strip()[:120]
         if term:
             criteria['$or'] = [{key: {'$regex': re.escape(term), '$options': 'i'}} for key in ('title', 'reference', 'forum_name', 'key_topics', 'agenda.title')]
         number = max(1, min(request.args.get('page', 1, type=int), 10000))
-        rows = list(service.rows.find(criteria).sort('starts_at', -1).skip((number-1)*25).limit(26))
-        all_rows = list(service.rows.find(service.scope(), {'status': 1, 'starts_at': 1}))
+        rows = list(service.rows.find(criteria).sort('starts_at', 1 if tab == 'scheduled' else -1).skip((number-1)*25).limit(26))
+        all_rows = list(service.rows.find(service.scope(), {'status': 1, 'meeting_date': 1}))
         actions = service.actions(all_rows)
-        counts = {'upcoming': sum(row['status'] == 'Scheduled' and row['starts_at'] >= now() for row in all_rows),
+        counts = {'upcoming': sum(row['status'] == 'Scheduled' and row['meeting_date'] >= today for row in all_rows),
             'drafts': sum(row['status'] == 'Held' for row in all_rows), 'open': sum(a['meeting_status'] != 'Complete' for a in actions),
             'late': sum(a['meeting_status'] == 'Late' for a in actions)}
         page_actions = service.actions(rows[:25])
-        return render('index', meetings=rows[:25], counts=counts, page_number=number, more=len(rows)>25,
+        return render('index', meetings=rows[:25], counts=counts, page_number=number, more=len(rows)>25, meeting_tab=tab,
             action_counts={row['_id']: sum(a['source_meeting_id'] == row['_id'] and a['meeting_status'] != 'Complete' for a in page_actions) for row in rows[:25]})
 
     @bp.route('/planning/meetings/new', methods=['GET', 'POST'])
@@ -375,8 +471,10 @@ def register_meetings(app, db, protected, page):
         error = None
         token = request.form.get('creation_token') if request.method == 'POST' else service.token()
         selected = db.planning_lookups.find_one({'_id': request.args.get('forum_id', ''), 'kind': 'forum'}) or {}
-        values = request.form if request.method == 'POST' else {'forum_id': selected.get('_id', ''), 'duration': 60,
-            'chaired_by': 'chair', 'chair_contact': selected.get('chair_email', ''), 'deputy_contact': selected.get('deputy_email', '')}
+        today = now().astimezone(UK).date().isoformat()
+        period = db.planning_periods.find_one({'start': {'$lte': today}, 'end': {'$gte': today}}) or {}
+        values = request.form if request.method == 'POST' else {'forum_id': selected.get('_id', ''),
+            'meeting_date': today, 'period_id': period.get('_id', ''), 'chair_contact': selected.get('chair_email', '')}
         if request.method == 'POST':
             try:
                 row = service.create(request.form)
@@ -410,8 +508,10 @@ def register_meetings(app, db, protected, page):
         criteria = service.scope()
         if request.args.get('forum_id'):
             criteria['forum_id'] = request.args['forum_id']
-        rows = list(service.rows.find({**criteria, 'meeting_date': {'$gte': period['start'], '$lte': period['end']}}).sort('starts_at', 1))
-        previous = list(service.rows.find({**criteria, 'meeting_date': {'$lt': period['start']}}))
+        rows = list(service.rows.find({**criteria, **review_period_filter(period)}).sort('starts_at', 1))
+        prior_ids = [p['_id'] for p in db.planning_periods.find({'start': {'$lt': period['start']}}, {'_id': 1})]
+        previous = list(service.rows.find({**criteria, '$or': [{'period_id': {'$in': prior_ids}},
+            {'period_id': {'$exists': False}, 'meeting_date': {'$lt': period['start']}}]}))
         actions = service.actions(rows + previous)
         for row in rows:
             row['gaps'] = service.gaps(row)
@@ -439,17 +539,17 @@ def register_meetings(app, db, protected, page):
         book = Workbook()
         book.remove(book.active)
         sheets = {
-            'Meeting outcomes': [['Period', 'Reference', 'Forum', 'Title', 'Meeting date', 'UK start time', 'Status', 'Chair', 'Deputy', 'Chaired by',
-                'Discussion summary', 'Key topics', 'Decisions / outcomes', 'Attendees', 'Apologies', 'Quoracy', 'Governance gaps', 'Agenda item count', 'Action references']],
+            'Meeting outcomes': [['Review period', 'Reference', 'Forum', 'Title', 'Meeting date', 'Status', 'Chair',
+                'Summary of meeting', 'Key topics', 'Decisions made', 'Attendees', 'Apologies', 'Governance gaps', 'Agenda item count', 'Action references']],
             'Actions': [['Period', 'Reference', 'Meeting', 'Title', 'Owner', 'Due date', 'Current status', 'Completed at (UTC)', 'Carried forward']],
             'Governance summary': [['Period', 'Meetings scheduled', 'Held', 'Minutes confirmed', 'Cancelled', 'Open actions now', 'Late actions now', 'Actions completed in period', 'Generated at (UTC)']],
             'Agenda discussions': [['Period', 'Meeting', 'Forum', 'Meeting date', 'Item', 'Key topic', 'Agenda title', 'Presenter', 'Discussion', 'Outcome / decision']],
         }
         for row in rows:
-            sheets['Meeting outcomes'].append([period['name'], row['reference'], row['forum_name'], row['title'], row['meeting_date'], row['start_time'],
-                row['status'], row['chair_name'], row['deputy_name'], row.get(row['chaired_by'] + '_name'), row['summary'],
+            sheets['Meeting outcomes'].append([period['name'], row['reference'], row['forum_name'], row['title'], row['meeting_date'],
+                row['status'], row.get(row.get('chaired_by', 'chair') + '_name'), row['summary'],
                 '\n'.join(dict.fromkeys(row['key_topics'] + [item['title'] for item in row['agenda'] if item['key_topic']])), row['decisions'],
-                '\n'.join(row['attendees']), '\n'.join(row['apologies']), row['quorum'], '\n'.join(row['gaps']),
+                '\n'.join(row['attendees']), '\n'.join(row['apologies']), '\n'.join(row['gaps']),
                 len(row['agenda']),
                 ', '.join(a['reference'] for a in row['report_actions'])])
             for index, item in enumerate(row['agenda'], 1):
