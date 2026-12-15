@@ -589,10 +589,19 @@ def test_diary_mine_matches_roles_and_attendance_within_authorized_forums(env, m
         'title': 'Private other owner meeting', 'created_by': 'another-owner', 'forum_id': 'unauthorized-forum'})
     period = db.planning_periods.find_one({'start': {'$lte': '2026-12-16'}, 'end': {'$gte': '2026-12-16'}})
     path = f"/planning/meetings/diary?year={period['year']}&period={period['number']}"
-    # Diary dates follow the rail calendar even when a meeting reviews an earlier period.
+    # Meeting dates follow the rail calendar even when a meeting reviews an earlier period.
     db.meetings.update_one({'_id': invited['_id']}, {'$set': {'period_id': '2027-P09'}})
     mine = get(client, path)
     assert mine.status_code == 200
+    assert 'aria-current="page">Performance calendar</a>' in mine.text
+    assert '<title>Performance calendar · Performance Planning Portal</title>' in mine.text
+    assert '<h1 id="page-title">Performance calendar</h1>' in mine.text
+    assert 'aria-label="Performance calendar scope"' in mine.text
+    assert f'aria-label="Performance calendar · {period["name"]}"' in mine.text
+    assert 'Meeting diary' not in mine.text
+    detail_url = re.search(r'href="([^"]*/planning/meetings/' + chair['_id'] + r'\?[^"]+)"', mine.text)[1]
+    detail = get(client, html.unescape(detail_url))
+    assert 'href="' + html.escape(path) + '" data-return-link>Performance calendar</a>' in detail.text
     for row in (chair, invited, legacy, boundary):
         assert row['title'] in mine.text
     assert other['title'] not in mine.text

@@ -753,7 +753,7 @@ def register_meetings(app, db, protected, page, throttle, hierarchy):
             for day in (grid_start + timedelta(days=i) for i in range((grid_end-grid_start).days+1))]
         weeks = [cells[i:i+7] for i in range(0, len(cells), 7)]
         index = next(i for i, p in enumerate(available) if p['_id'] == selected['_id'])
-        return render('diary', title='Meeting diary', meeting_tab='diary', diary_view=view, diary_period=selected,
+        return render('diary', title='Performance calendar', meeting_tab='diary', diary_view=view, diary_period=selected,
             weeks=weeks, meetings=rows, diary_years=sorted({p['year'] for p in available}), diary_period_options=choices,
             diary_calendar=[{'year': p['year'], 'number': p['number']} for p in available],
             previous_period=available[index-1] if index else None, next_period=available[index+1] if index+1<len(available) else None,
