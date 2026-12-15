@@ -1,4 +1,14 @@
 {% from 'meeting_macros.html' import status_badge, actions_table, governance_gaps, meeting_history with context %}
+{% macro attendance_panel() %}
+<details class="meeting-attendance-panel" {% if error and request.form.get('operation')=='minutes' %}open{% endif %}>
+  <summary>
+    <span>Attendees and apologies</span>
+    <span class="attendance-counts" data-attendance-counts>{{ attended_ids|length }} attended · {{ apology_ids|length }} {{ 'apology' if apology_ids|length == 1 else 'apologies' }}</span>
+    {{ icon('chevron') }}
+  </summary>
+  {{ caller() }}
+</details>
+{% endmacro %}
 <nav class="meeting-tabs" aria-label="Meeting sections">{% for tab,label in [('scheduled','Scheduled'),('past','Past'),('diary','Diary')] %}<a href="{{ url_for('meetings.diary') if tab=='diary' else url_for('meetings.index',view=tab) }}" {% if meeting_tab==tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% if meeting_screen=='index' %}
 <div class="page-heading"><div><h1 id="page-title">Meetings</h1><p class="intro">Plan the agenda, capture outcomes and follow through on deliverables.</p></div><div class="actions"><a class="button secondary" href="{{ url_for('meetings.report') }}">Period report</a>{% if can_schedule_meetings %}<a class="button primary" href="{{ url_for('meetings.create') }}">Schedule meeting</a>{% endif %}</div></div>
@@ -43,7 +53,7 @@
 <form method="post" class="stack">{{ csrf() }}<input type="hidden" name="revision" value="{{ meeting.revision }}"><input type="hidden" name="operation" value="minutes">
 <label class="field"><span>Meeting Key Notes</span><textarea name="summary" maxlength="8000" rows="6">{{ notes.get('summary','') }}</textarea></label>
 <label class="field"><span>Decisions made</span><textarea name="decisions" maxlength="6000" rows="4">{{ notes.get('decisions','') }}</textarea></label><p class="muted">If no decisions were needed, record that explicitly.</p>
-{% include 'meeting_attendance_fields.html' %}
+{% call attendance_panel() %}{% include 'meeting_attendance_fields.html' %}{% endcall %}
 <label class="check"><input type="checkbox" name="actions_reviewed" value="yes" {% if notes.get('actions_reviewed') %}checked{% endif %}> Actions reviewed, including any decision that no new actions are needed</label>
 <button class="primary">Save meeting notes</button></form>
 {% else %}{% include 'meeting_minutes_readonly.html' %}{% endif %}</section>

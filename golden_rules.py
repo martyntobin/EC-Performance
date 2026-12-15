@@ -147,7 +147,7 @@ def register_golden_rules(app, db, protected, throttle):
             return
         if request.path in ('/', '/workspace') and request.method in ('GET', 'HEAD'):
             return redirect(url_for('golden_rules.frontend'), 302)
-        permitted = {'login', 'logout', 'help_page', 'forgot', 'recovery_requested', 'static', 'health'}
+        permitted = {'login', 'logout', 'help_page', 'help_guide', 'forgot', 'recovery_requested', 'static', 'health'}
         if not (request.endpoint or '').startswith('golden_rules.') and request.endpoint not in permitted:
             abort(404)
 

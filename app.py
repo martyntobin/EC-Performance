@@ -18,6 +18,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     session,
     url_for,
 )
@@ -355,7 +356,24 @@ def create_app(config=None, database=None):
 
     @app.get("/help")
     def help_page():
-        return page("help")
+        registration = url_for("register")
+        if is_golden_rules_host():
+            origin = app.config.get("PUBLIC_BASE_URL") or "https://portal.ecperformance.co.uk"
+            registration = origin.rstrip("/") + registration
+        return page("help", title="Help" if g.user else "Access help", registration=registration)
+
+    @app.get("/help/guides/<filename>")
+    def help_guide(filename):
+        if filename not in {"Getting_access.pdf", "Portal_process_chart.pdf", "Portal_process_chart.drawio"}:
+            abort(404)
+        if filename != "Getting_access.pdf" and not g.user:
+            return redirect(url_for("login"))
+        editable = filename.endswith(".drawio")
+        return send_from_directory(
+            "help_guides", filename,
+            mimetype="application/octet-stream" if editable else "application/pdf",
+            as_attachment=editable or request.args.get("download") == "1",
+        )
 
     @app.route("/forgot", methods=["GET", "POST"])
     def forgot():

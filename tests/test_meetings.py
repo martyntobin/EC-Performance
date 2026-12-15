@@ -146,6 +146,10 @@ def test_agenda_minutes_validation_stale_edits_and_confirmed_history(env):
     assert response.status_code == 303
     response, row = change(client, db, row, operation='status', status='Confirmed')
     assert response.status_code == 303 and len(row['confirmed_versions']) == 1
+    confirmed = get(client, '/planning/meetings/' + row['_id'])
+    assert re.search(r'<details class="meeting-attendance-panel"\s*>', confirmed.text)
+    assert '2 attended · 1 apology' in confirmed.text
+    assert 'data-meeting-attendance' not in confirmed.text
     old_summary = row['confirmed_versions'][0]['summary']
     response, row = change(client, db, row, operation='agenda', title='Forbidden change')
     assert response.status_code == 400
@@ -332,6 +336,7 @@ def test_schedule_form_contains_preparation_only_and_keeps_forums_in_settings(en
         assert 'name="' + field + '"' not in create.text
     assert '<textarea name="attendees"' not in create.text and '<textarea name="apologies"' not in create.text
     assert 'type="checkbox" name="expected_attendee"' in create.text
+    assert 'meeting-attendance-panel' not in create.text
     assert 'Quoracy' not in create.text
     assert '<th>Chair</th>' in get(client, '/planning/settings/forum').text
 
@@ -347,6 +352,8 @@ def test_checkbox_attendance_reloads_remembers_people_per_forum_and_clears_new_t
     assert row['attendees'] == ['Reviewer', 'Fixture guest'] and row['apologies'] == ['Another guest']
     assert row['attendance_roster'][0]['name'] == 'Reviewer'
     page = get(client, '/planning/meetings/' + row['_id'])
+    assert re.search(r'<details class="meeting-attendance-panel"\s*>', page.text)
+    assert '2 attended · 1 apology' in page.text
     assert re.search(r'name="attendee" value="' + people[1]['id'] + '" checked', page.text)
     assert re.search(r'name="apology" value="' + people[2]['id'] + '" checked', page.text)
     create = get(client, '/planning/meetings/new?forum_id=' + row['forum_id'])
@@ -386,6 +393,7 @@ def test_checkbox_attendance_rejects_overlap_unknown_ticks_duplicates_and_invali
     for data in invalid:
         response, unchanged = change(client, db, row, operation='minutes', **data)
         assert response.status_code == 400, response.text
+        assert '<details class="meeting-attendance-panel" open>' in response.text
         assert unchanged['revision'] == row['revision']
     # Removing someone is explicit and persists, including a deliberately empty list.
     response, saved = change(client, db, row, operation='minutes', **checkbox_attendance([]))

@@ -1,0 +1,55 @@
+{% macro pdf_links(filename, name) %}
+<div class="guide-links">
+  <a class="primary button" href="{{ url_for('help_guide', filename=filename) }}" target="_blank" rel="noopener"
+     aria-label="Open PDF – {{ name }} (new tab)">Open PDF</a>
+  <a class="secondary button" href="{{ url_for('help_guide', filename=filename, download=1) }}"
+     download aria-label="Download PDF – {{ name }}">Download PDF</a>
+</div>
+{% endmacro %}
+
+<h1 id="page-title">{{ title }}</h1>
+<div class="help-guides">
+  {% if g.user %}
+  <section class="help-guide">
+    <div>
+      <p class="guide-format">6 pages · A3 landscape</p>
+      <h2>Portal process chart</h2>
+      <p>Follow a plan, risk or action through the portal. See how feedback, meetings, incident reviews and reporting fit together.</p>
+    </div>
+    <div>
+      {{ pdf_links('Portal_process_chart.pdf', 'Portal process chart') }}
+      <a class="guide-source" href="{{ url_for('help_guide', filename='Portal_process_chart.drawio') }}" download>Download editable chart (.drawio)</a>
+    </div>
+  </section>
+  {% endif %}
+  <section class="help-guide">
+    <div>
+      <p class="guide-format">1 page · A4 landscape</p>
+      <h2>Getting access</h2>
+      <p>Request an account, set your password and get help if your activation link expires.</p>
+    </div>
+    {{ pdf_links('Getting_access.pdf', 'Getting access') }}
+  </section>
+</div>
+
+<section class="help-questions">
+  <h2>Account questions</h2>
+  <details>
+    <summary>How do I get access?</summary>
+    <p>Submit your name, work email, organisation, function and sub-function. A planning administrator reviews your request. If approved, you’ll receive a link to set your password. Open it within 24 hours.</p>
+  </details>
+  <details>
+    <summary>My activation link has expired</summary>
+    <p>Reply to the administrator who sent your link and ask for a new one. Only the latest link will work.</p>
+  </details>
+  <details>
+    <summary>I’ve forgotten my password</summary>
+    <p><a href="{{ url_for('forgot') }}">Request a password reset</a> using your registered email address. An administrator will review the request.</p>
+  </details>
+</section>
+{% if not g.user %}
+<div class="guide-links">
+  <a class="secondary button" href="{{ registration }}">Request an account</a>
+  <a class="secondary button" href="{{ url_for('login') }}">Sign in</a>
+</div>
+{% endif %}

@@ -66,3 +66,29 @@
 .meeting-resource-form{margin-top:16px}.meeting-resource-form>button{justify-self:start}.meeting-resource-form input[type=file]{max-width:100%;padding:10px;background:#f7f9fa}.meeting-resource-form [data-resource-status]{font-size:.875rem;margin:0;overflow-wrap:anywhere}
 .meeting-document-list{list-style:none;padding:0;margin:0}.meeting-document-list li{padding:12px 0;border-top:1px solid #e1e7eb;overflow-wrap:anywhere}.meeting-document-list li:first-child{border-top:0}.meeting-document-list a{font-weight:650}.meeting-document-list small{display:block;font-size:.8rem;color:#62727d;margin-top:5px}
 @media print{.meeting-document-list li{break-inside:avoid}#meeting-recording a::after{content:' (' attr(href) ')';font-size:.8rem;overflow-wrap:anywhere}}
+
+.meeting-attendance-panel { min-width: 0; border: 1px solid #dce4e8; border-radius: 8px; padding: 0; margin: 8px 0 }
+.meeting-attendance-panel > summary {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 14px 16px;
+  list-style: none;
+  color: #19394a;
+  font-size: 1.05rem;
+}
+.meeting-attendance-panel > summary::-webkit-details-marker { display: none }
+.meeting-attendance-panel[open] > summary { border-bottom: 1px solid #dce4e8 }
+.meeting-attendance-panel[open] > summary .icon { transform: rotate(180deg) }
+.meeting-attendance-panel .attendance-counts { font-weight: 500; font-size: .88rem; color: #526774 }
+.meeting-attendance-panel .meeting-attendance { margin: 0; border: 0; padding: 12px }
+.meeting-attendance-panel legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.meeting-attendance-panel .meeting-attendance > .muted:first-of-type { margin: 0 0 12px }
+.meeting-attendance-panel .meeting-two-fields { padding: 0 16px 16px }
+@media (max-width: 900px) {
+  .meeting-attendance-panel > summary { grid-template-columns: 1fr auto; padding: 12px }
+  .meeting-attendance-panel .attendance-counts { grid-column: 1 }
+  .meeting-attendance-panel > summary .icon { grid-area: 1 / 2 / 3 / 3 }
+}
+@media print { .meeting-attendance-panel { display: none !important } }

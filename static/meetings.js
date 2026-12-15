@@ -64,8 +64,23 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
   const rosters = JSON.parse(board.querySelector('[data-attendance-rosters]')?.textContent || '{}');
   const rows = () => [...list.querySelectorAll('[data-attendance-person]')];
   const normal = value => value.trim().toLocaleLowerCase('en-GB');
-  const emptyState = () => { board.querySelector('[data-attendance-empty]').hidden = rows().length > 0; };
-  const fail = message => { error.textContent = message; error.hidden = false; input.focus(); return false; };
+  const panel = board.closest('.meeting-attendance-panel');
+  const counts = panel?.querySelector('[data-attendance-counts]');
+  const updateAttendance = () => {
+    board.querySelector('[data-attendance-empty]').hidden = rows().length > 0;
+    if (!counts) return;
+    const present = list.querySelectorAll('[name=attendee]:checked').length;
+    const absent = list.querySelectorAll('[name=apology]:checked').length;
+    counts.textContent = present + ' attended · ' + absent + (absent === 1 ? ' apology' : ' apologies');
+  };
+  const fail = message => {
+    if (panel) panel.open = true;
+    error.textContent = message;
+    error.hidden = false;
+    input.focus();
+    return false;
+  };
+  updateAttendance();
   const append = person => {
     const row = board.querySelector('[data-attendance-row-template]').content.firstElementChild.cloneNode(true);
     Object.assign(row.dataset, {personId: person.id, personName: person.name, personEmail: person.email});
@@ -82,7 +97,7 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
     }
     row.querySelector('[data-remove-person]').setAttribute('aria-label', 'Remove ' + person.name + ' from this meeting’s list');
     list.append(row);
-    emptyState();
+    updateAttendance();
   };
   const add = () => {
     const value = input.value.trim();
@@ -108,13 +123,14 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
   });
   board.addEventListener('click', event => {
     const remove = event.target.closest('[data-remove-person]');
-    if (remove) { remove.closest('[data-attendance-person]').remove(); emptyState(); }
+    if (remove) { remove.closest('[data-attendance-person]').remove(); updateAttendance(); }
   });
   board.addEventListener('change', event => {
     if (event.target.matches('[name=attendee]:checked, [name=apology]:checked')) {
       const other = event.target.name === 'attendee' ? 'apology' : 'attendee';
       event.target.closest('[data-attendance-person]').querySelector('[name=' + other + ']').checked = false;
     }
+    updateAttendance();
   });
   form.addEventListener('submit', event => { if (!add()) event.preventDefault(); });
   form.querySelector('[data-meeting-forum]')?.addEventListener('change', event => {
@@ -123,7 +139,7 @@ document.querySelectorAll('[data-meeting-attendance]').forEach(board => {
     form.elements.attendance_forum.value = event.target.value;
     input.value = '';
     error.hidden = true;
-    emptyState();
+    updateAttendance();
   });
 });
 
