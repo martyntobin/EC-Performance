@@ -131,5 +131,10 @@ def test_legacy_operator_override_keeps_inherited_codes(env):
     raw=db.planning_records.find_one({'_id':child['_id']})
     assert geography(raw,plan)['headcode_services']==[{'headcode':'1S11','operator_id':'org-crosscountry'}]
     assert service_payload(MultiDict({}),raw,db.org_units)=={'headcodes':[],'headcode_operator_id':'org-crosscountry'}
-    page=get(c,'/planning/record/'+child['_id']+'/edit').text
-    assert 'value="1S11"' in page and 'value="org-crosscountry" data-toc-code="XC" selected' in page
+    url='/planning/record/'+child['_id']+'/edit'
+    # The shorter action form omits geography; an ordinary edit must retain its legacy override.
+    assert post(c,url,{'title':'Updated action',**MEMBERSHIP,'revision':child['revision'],
+        'status':'Open','due_date':child['due_date'],'plan_id':plan['_id']}).status_code==303
+    saved=db.planning_records.find_one({'_id':child['_id']})
+    assert saved['headcode_operator_id']=='org-crosscountry'
+    assert geography(saved,plan)['headcode_services']==[{'headcode':'1S11','operator_id':'org-crosscountry'}]

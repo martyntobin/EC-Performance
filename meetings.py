@@ -1,4 +1,4 @@
-"""Forum-scoped meeting governance; deliverables use the shared action tracker."""
+"""Shared meeting records with forum-scoped management and shared deliverables."""
 import hashlib
 import io
 import json
@@ -9,7 +9,7 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 from bson import ObjectId
-from flask import Blueprint, abort, current_app, flash, g, redirect, request, url_for, send_file
+from flask import Blueprint, abort, flash, g, redirect, request, url_for, send_file
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -28,9 +28,9 @@ def now():
 
 
 def can_manage(user=None):
+    """Historical name for access to Meetings; all approved portal users can view."""
     user = user if user is not None else getattr(g, 'user', None)
-    service = current_app.extensions.get('meetings')
-    return bool(service and service.forums_for(user))
+    return bool(user and user.get('status') == 'active' and user.get('role') in ('admin', 'member', 'viewer'))
 
 
 def text(form, key, label, maximum=5000, required=False):
@@ -101,11 +101,11 @@ class Meetings:
         self.rows.create_index([('forum_id', 1), ('meeting_date', -1)])
         db.planning_records.create_index([('source_meeting_id', 1), ('kind', 1)])
 
-    def forums_for(self, user=None):
+    def forums_for(self, user=None, managed=False):
         user = user if user is not None else getattr(g, 'user', None)
         if not user or user.get('status') != 'active' or user.get('role') not in ('admin', 'member', 'viewer'):
             return []
-        key = (str(user['_id']), user.get('email', ''), user.get('role'))
+        key = (str(user['_id']), user.get('email', ''), user.get('role'), managed)
         cache = getattr(g, 'meeting_forum_access', {})
         if key not in cache:
             uid, email = str(user['_id']), user.get('email', '')
@@ -114,26 +114,30 @@ class Meetings:
                 clauses.append({role + '_id': uid})
                 if email:
                     clauses.append({role + '_id': {'$in': ['', None]}, role + '_email': email})
-            cache[key] = list(self.db.planning_lookups.find({'kind': 'forum', '$or': clauses},
+            query = {'kind': 'forum', **({'$or': clauses} if managed else {})}
+            cache[key] = list(self.db.planning_lookups.find(query,
                 {'name': 1, 'active': 1, 'chair_id': 1, 'chair_email': 1, 'chair_name': 1,
                  'deputy_id': 1, 'deputy_email': 1, 'deputy_name': 1, 'meeting_manager_ids': 1}).sort('name', 1))
             g.meeting_forum_access = cache
         return cache[key]
 
-    def forum_ids(self):
-        return [forum['_id'] for forum in self.forums_for()]
+    def forum_ids(self, managed=False):
+        return [forum['_id'] for forum in self.forums_for(managed=managed)]
 
-    def can_write(self):
-        return bool(can_manage() and g.user.get('role') in ('admin', 'member'))
+    def can_write(self, fid=None):
+        if not can_manage() or g.user.get('role') not in ('admin', 'member'):
+            return False
+        assigned = self.forum_ids(managed=True)
+        return fid in assigned if fid is not None else bool(assigned)
 
     def require_forum(self, fid, write=False):
         if fid not in self.forum_ids():
             abort(404)
-        if write and not self.can_write():
+        if write and not self.can_write(fid):
             abort(403)
 
-    def scope(self):
-        return {'forum_id': {'$in': self.forum_ids()}}
+    def scope(self, managed=False):
+        return {'forum_id': {'$in': self.forum_ids(managed=managed)}}
 
     def query(self, criteria=None):
         return {'$and': [self.scope(), criteria or {}]}
@@ -179,7 +183,7 @@ class Meetings:
             changed = {key for key in old_items.keys() | new_items.keys() if old_items.get(key) != new_items.get(key)}
             before['agenda'] = [item for key, item in old_items.items() if key in changed]
             after['agenda'] = [item for key, item in new_items.items() if key in changed]
-        saved = self.rows.find_one_and_update({'_id': row['_id'], 'revision': revision, **self.scope()},
+        saved = self.rows.find_one_and_update({'_id': row['_id'], 'revision': revision, **self.scope(managed=True)},
             {'$set': {**patch, 'updated': now()}, '$inc': {'revision': 1},
              '$push': {'history': self.event(action, detail, before, after)}}, return_document=ReturnDocument.AFTER)
         if not saved:
@@ -415,6 +419,7 @@ class Meetings:
         return missing
 
     def change(self, row, form):
+        self.require_forum(row['forum_id'], write=True)
         action = form.get('operation')
         revision = form.get('revision')
         if action == 'status':
@@ -491,8 +496,8 @@ def register_meetings(app, db, protected, page):
     service = Meetings(app, db)
     app.extensions['meetings'] = service
     app.context_processor(lambda: {'can_manage_meetings': can_manage(), 'can_edit_meetings': service.can_write(),
-        'can_schedule_meetings': service.can_write() and any(f.get('active') for f in service.forums_for()),
-        'can_manage_meeting_forum': lambda fid: fid in service.forum_ids()})
+        'can_schedule_meetings': service.can_write() and any(f.get('active') for f in service.forums_for(managed=True)),
+        'can_manage_meeting_forum': service.can_write})
     bp = Blueprint('meetings', __name__)
 
     def private(handler):
@@ -508,7 +513,7 @@ def register_meetings(app, db, protected, page):
 
     def render(screen, **kwargs):
         people = list(db.users.find({'status': {'$in': ['active', 'invited', 'pending']}}, {'name': 1, 'email': 1}).sort('name', 1))
-        forums = service.forums_for()
+        forums = service.forums_for(managed=screen == 'create')
         periods = list(db.planning_periods.find().sort('start', -1))
         row = kwargs.get('meeting', {})
         selected = kwargs.get('values', {}).get('forum_id', '')
@@ -578,7 +583,7 @@ def register_meetings(app, db, protected, page):
     @bp.route('/planning/meetings/new', methods=['GET', 'POST'])
     @private
     def create():
-        if not service.can_write() or not any(f.get('active') for f in service.forums_for()):
+        if not service.can_write() or not any(f.get('active') for f in service.forums_for(managed=True)):
             abort(403)
         error = None
         token = request.form.get('creation_token') if request.method == 'POST' else service.token()
@@ -638,7 +643,7 @@ def register_meetings(app, db, protected, page):
             criteria['$or'] += [{key: uid} for key in ('chair_id', 'deputy_id')]
             criteria['$or'] += [{'attendance_roster': {'$elemMatch': {'email': {'$in': ['', None]}, 'name': named}}},
                 {'attendees': named}, {'apologies': named}]
-            criteria['$or'].append({'forum_id': {'$in': [f['_id'] for f in service.forums_for() if uid in f.get('meeting_manager_ids', [])]}})
+            criteria['$or'].append({'forum_id': {'$in': [f['_id'] for f in service.forums_for(managed=True) if uid in f.get('meeting_manager_ids', [])]}})
         rows = list(service.rows.find(criteria).sort([('meeting_date', 1), ('starts_at', 1), ('reference', 1)]))
         days = {}
         for row in rows:
@@ -668,7 +673,7 @@ def register_meetings(app, db, protected, page):
             except ValueError as exc:
                 error = str(exc)
         return render('detail', title=row['title'], meeting=row, actions=service.actions([row]),
-            gaps=service.gaps(row), editable=service.can_write() and row['status'] not in ('Confirmed', 'Cancelled'),
+            gaps=service.gaps(row), editable=service.can_write(row['forum_id']) and row['status'] not in ('Confirmed', 'Cancelled'),
             values=row, error=error), 400 if error else 200
 
     def report_data():

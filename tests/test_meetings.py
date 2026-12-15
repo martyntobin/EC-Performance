@@ -64,7 +64,7 @@ def add_action(client, db, row, **values):
     return response, db.planning_records.find_one({'source_meeting_id': row['_id']}), data
 
 
-def test_unassigned_administrators_cannot_access_meetings_or_direct_links(env):
+def test_unassigned_administrators_can_view_but_cannot_manage_meetings(env):
     app, db = env
     admin = owner(app)
     row, _ = schedule(admin, db)
@@ -72,11 +72,11 @@ def test_unassigned_administrators_cannot_access_meetings_or_direct_links(env):
     member, user = request_member(app, db)
     activate(member, issue(admin, user['_id']))
     db.users.update_one({'_id': user['_id']}, {'$set': {'role': 'admin'}})
-    assert '>Meetings</a>' not in get(member, '/workspace').text
+    assert '>Meetings</a>' in get(member, '/workspace').text
     for path in ('/planning/meetings', '/planning/meetings/new', '/planning/meetings/report', '/planning/meetings/diary',
             '/planning/meetings/report.xlsx', '/planning/meetings/' + row['_id'],
             '/planning/meetings/' + row['_id'] + '/create-action'):
-        assert get(member, path).status_code == 403, path
+        assert get(member, path).status_code == (403 if path.endswith('/new') or path.endswith('/create-action') else 200), path
         assert get(app.test_client(), path).status_code == 302
     assert post(member, '/planning/meetings/' + row['_id'], {'operation': 'status', 'status': 'Cancelled',
         'revision': 1, 'reason': 'Forged'}, '/account').status_code == 403
@@ -190,7 +190,7 @@ def test_meeting_actions_use_shared_tracker_without_exposing_minutes_and_retry_s
     activate(member, issue(client, user['_id']))
     page = get(member, '/planning/record/' + action['_id'])
     assert page.status_code == 200 and action['title'] in page.text
-    assert 'Source meeting' not in page.text and row['summary'] not in page.text
+    assert 'Source meeting' in page.text and row['summary'] not in page.text
     assert db.assignment_mail.find_one({'record_id': action['_id']})['status'] == 'pending'
     row = db.meetings.find_one({'_id': row['_id']})
     response, row = change(client, db, row, operation='schedule', forum_id=row['forum_id'], meeting_date=row['meeting_date'],

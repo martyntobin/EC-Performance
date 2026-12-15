@@ -1,4 +1,4 @@
-<div class="page-heading"><div><h2>Forums</h2><p class="intro">The Chair, Deputy and nominated meeting managers can access this forum’s meetings. Changes apply to existing and future meeting records.</p></div>{% if can_manage_meetings %}<a href="{{ url_for('meetings.index') }}">Meetings</a>{% endif %}</div>
+<div class="page-heading"><div><h2>Forums</h2><p class="intro">All approved portal users can view meetings. The Chair, Deputy and nominated meeting managers can maintain this forum’s records. Changes apply to existing and future meetings.</p></div>{% if can_manage_meetings %}<a href="{{ url_for('meetings.index') }}">Meetings</a>{% endif %}</div>
 <details class="work-card" {% if chosen or error %}open{% endif %}><summary>{{ 'Edit '+chosen.name if chosen else 'Add a forum' }}</summary>
 <form method="post" class="planning-form">{{ csrf() }}{% if chosen %}<input type="hidden" name="id" value="{{ chosen._id }}"><input type="hidden" name="revision" value="{{ chosen.revision }}">{% endif %}
 {{ input('name','Forum name',required=true,value=values.get('name',''),maxlen=150) }}

@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from bson import ObjectId
-from test_accounts import env, owner as setup_owner, request_member, issue, activate, get, post, BASE
+from test_accounts import env, owner as setup_owner, request_member, issue, activate, get, post, BASE, ADMIN
 from test_planning import MEMBERSHIP
 from feedback import now
 from rail_locations import catalogue, LOCATION_FIELDS
@@ -320,8 +320,12 @@ def test_earlier_feedback_locations_remain_visible_and_convertible(env):
     assert 'Earlier free-text location' in public_get(client,'/feedback/track').text
     path='/planning/feedback/'+case['_id']+'/create/action'
     page=get(admin,path)
-    assert 'value="Earlier free-text location"' in page.text
-    assert 'name="location_mode" value="manual"' in page.text
+    assert 'Earlier free-text location' in page.text
+    assert 'name="location_mode"' not in page.text
+    assert post(admin,path,{'source_revision':case['revision'], 'title':case['title'], 'description':case['body'],
+        'status':'Open','due_date':'2027-01-10','owner_contact':ADMIN,**MEMBERSHIP}).status_code==303
+    record=db.planning_records.find_one({'source_feedback_id':case['_id']})
+    assert record['location_detail']=='Earlier free-text location' and record['location_mode']=='manual'
     assert 'Map pin recorded' not in get(admin,'/planning/feedback/'+case['_id']).text
 
 
@@ -393,13 +397,19 @@ def test_conversions_validate_preserve_links_and_do_not_duplicate_or_email(env,k
     monkeypatch.setattr(app.extensions['assignments'],'send',Mock(side_effect=AssertionError('No assignment emails')))
     path='/planning/feedback/'+case['_id']+'/create/'+kind
     form=get(admin,path).text
-    assert f'name="location_mode" value="{case["location_mode"]}"' in form
-    assert f'value="{case["location_detail"]}"' in form
-    assert form.count('value="1S11"')==2
-    assert form.count('value="org-crosscountry" data-toc-code="XC" selected')==2
+    if kind=='action':
+        assert 'name="location_mode"' not in form and 'name="service_headcode"' not in form
+    else:
+        assert f'name="location_mode" value="{case["location_mode"]}"' in form
+        assert f'value="{case["location_detail"]}"' in form
+        assert form.count('value="1S11"')==2
+        assert form.count('value="org-crosscountry" data-toc-code="XC" selected')==2
     data={**MEMBERSHIP,'source_revision':case['revision'],'title':case['title'],'description':case['body'],'status':'Open',
           **{key:case[key] for key in LOCATION_FIELDS}, **rows(*PAIRS), 'ldg_area':case['ldg_area']}
     if kind=='action':
+        # The simplified action form carries source geography on the server, without visible inputs.
+        for key in (*LOCATION_FIELDS, 'headcode_rows_present', 'service_headcode', 'service_operator_id', 'ldg_area'):
+            data.pop(key, None)
         data.update(due_date='2027-01-10')
         assert post(admin,path,data).status_code==400
         data['owner_contact']='reviewer@example.com'

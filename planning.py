@@ -714,10 +714,10 @@ def register_planning(app, db, hierarchy, protected, page):
             return {'closed_at': None, 'closed_by': '', 'closure_comment': ''}
         return {}
 
-    def payload(kind, form, old=None):
+    def payload(kind, form, old=None, *, geography_source=None):
         location_values={}
         if kind in ('plan','risk','action','opportunity'):
-            previous=old or {}
+            previous=old or geography_source or {}
             area=form.get('ldg_area',previous.get('ldg_area',''))
             if area and area not in LDG_AREAS: raise ValueError('Select a valid Performance Region.')
             location_values={'ldg_area':area,
@@ -979,7 +979,7 @@ def register_planning(app, db, hierarchy, protected, page):
             values = request.form
             try:
                 if request.form.get('source_revision') != str(case['revision']): abort(409)
-                value = payload(kind, request.form)
+                value = payload(kind, request.form, geography_source=feedback_geography(case) if kind == 'action' else None)
                 if kind == 'action' and not (value.get('owner_id') or value.get('owner_email')):
                     raise ValueError('Assign an owner to review this feedback. A due date is also required.')
                 if kind!='plan' and value.get('status') != 'Open':
